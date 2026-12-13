@@ -77,11 +77,11 @@ from heavy_cover import (
 # interval declarations per module (`emit_unified_lean`).
 HINGE_PARTS_CELLS = 21
 IV_PER_DECL = 4
-IV_DECLS_PER_MODULE = 8
+IV_DECLS_PER_MODULE = 5
 
 PROFILES = (
-    (30, 33965736, (1 << 159) - 1, 3.10, 3.15, 1e-10, False),
-    (20, 130642, 361721655239398469010226459513012779533283098624, 2.45, 2.65, 1e-10, True),
+    (30, 33981680, (1 << 159) - 1, 3.10, 3.15, 1e-10, False),
+    (20, 130687, 361721655239398469010226459513012779533283098624, 2.45, 2.55, 1e-10, True),
 )
 
 # ---- Scheme constants (leanSPHINCS H=30) ----
@@ -327,6 +327,24 @@ def cell_mean_lo_q(b, var, env, c):
             c[3] * VAR_M1_LO[var][7] + c[4] * VAR_M1_LO[var][8] +
             ((1 << b) - cell_sum(c)) * sm)
 
+def var_bin_hi_q(var, n):
+    v = VAR_M2_HI[var][n] - VAR_M1_LO[var][n] ** 2
+    return Fraction(0) if v <= 0 else v
+
+def cell_var_hi_q(b, var, env, c):
+    Ksm = sm_cut(c)
+    pLo = env_pSmLo(env, c)
+    pHi = env_pSmHi(env, c)
+    smM2 = sum((env['pW'][n] / pLo) * VAR_M2_HI[var][n] for n in range(Ksm))
+    smM1Lo = sum((env['pWLo'][n] / pHi) * VAR_M1_LO[var][n] for n in range(Ksm))
+    smV = smM2 - smM1Lo ** 2
+    if smV <= 0:
+        smV = Fraction(0)
+    return (n4_of(c) * var_bin_hi_q(var, 4) +
+            c[1] * var_bin_hi_q(var, 5) + c[2] * var_bin_hi_q(var, 6) +
+            c[3] * var_bin_hi_q(var, 7) + c[4] * var_bin_hi_q(var, 8) +
+            ((1 << b) - cell_sum(c)) * smV)
+
 def check_pois_env_q(b, N, env):
     M = 1 << b
     S = N + env['kMax']
@@ -425,6 +443,29 @@ def classlaw_hinge_q(n, thr):
     hT = hinge(Fraction(yT) * SC_LAW_Q)
     return rup((s1 + Fraction(rem) * hT) / Fraction(den_int), 64)
 
+def classlaw_exc_q(n, xLo: int, bStar: Fraction, meanRest: Fraction):
+    den_int, wt_list, rem, yT, _, _, _ = LAW_POS_DATA[n]
+    def fval(y: Fraction):
+        h = (Fraction(0) if y <= bStar else y - bStar) + meanRest
+        a0 = h / (S_Q - bStar)
+        lin = Fraction(xLo) * a0
+        arg = lin / (1 - a0)
+        expB = (1 - Fraction(1) / exp_up(arg, 12, 64)) if arg < 16 else Fraction(1)
+        return lin if lin <= expB else expB
+    s1 = sum(Fraction(wt) * fval(Fraction(y) * SC_LAW_Q) for wt, y in wt_list)
+    fT = fval(Fraction(yT) * SC_LAW_Q)
+    return (s1 + Fraction(rem) * fT) / Fraction(den_int)
+
+def classlaw_exc_f(n, xLo: int, bStar_f: float, meanRest_f: float) -> float:
+    _, _, _, _, terms, rem_f, yT_f = LAW_POS_DATA[n]
+    denom = S_FLT - bStar_f
+    def fval(y_f: float) -> float:
+        a0 = (max(0.0, y_f - bStar_f) + meanRest_f) / denom
+        lin = xLo * a0
+        expB = -fexpm1(-lin) if lin < 50.0 else 1.0
+        return min(lin, expB)
+    return sum(w_f * fval(y_f) for w_f, y_f in terms) + rem_f * fval(yT_f)
+
 def check_chernoff_leaf_q(b, var, is_cap5, env, c, thr, is_hinge, ch):
     M = 1 << b
     n4 = n4_of(c)
@@ -520,6 +561,11 @@ def check_chernoff_leaf_q(b, var, is_cap5, env, c, thr, is_hinge, ch):
             return False
         diff = Fraction(0) if meanHi <= thr else meanHi - thr
         return diff + ch['negVal'] <= ch['val']
+    if mode == 3 and (not is_hinge) and (not is_cap5):
+        mHi = cell_mean_hi_q(b, var, env, c)
+        vHi = cell_var_hi_q(b, var, env, c)
+        delta = thr - mHi
+        return delta > 0 and vHi <= ch['val'] * (vHi + delta * delta)
     return False
 
 def check_chernoff_q(b, var, is_cap5, env, c, thr, is_hinge, ch):
@@ -609,7 +655,7 @@ def staircase_val_q(uHi1: Fraction, jDel: int, deltaCands, choices):
         acc += step * keep
     return acc
 
-def check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, covCerts, deltaCands, iv):
+def check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, deltaCands, iv):
     uLo = Fraction(iv['xLo'], S_INT)
     uHi = Fraction(iv['xHi'], S_INT)
     Msc = scan_mb(b)
@@ -617,14 +663,16 @@ def check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, covCe
     denHi = S_Q - Fraction(iv['xHi'] + (1 << 32) + (Msc - 1) * lmaxHi)
     lwHi = Fraction(2 * Msc - 1) / (Fraction(Msc) * denHi)
     xlw = Fraction(iv['xHi']) * lwHi
-    tilted = exp_up(31 * xlw, 12)
-    binE = tilted / 32 ** (envE['kMax'] + 1)
-    binD = tilted / 32 ** (envD['kMax'] + 1)
+    rTilt = 320 if 20 * iv['xHi'] < S_INT else 32
+    tilted = exp_up((rTilt - 1) * xlw, 12)
+    binE = tilted / (rTilt ** (envE['kMax'] + 1))
+    binD = tilted / (rTilt ** (envD['kMax'] + 1))
     excTab = excTabs[iv['excIdx']]
     bStar = excTab['thr']
     cStar = bStar / (1 - bStar / S_Q) - 1
     bLoUb = (1 - uLo) / exp_low(uLo, 16, 64)
     excCells = Fraction(0)
+    cut32 = Fraction(1, 1 << 32)
     for i in range(len(envE['cells'])):
         p = envE['cellP'][i]
         h = excTab['certs'][i]['val']
@@ -632,27 +680,22 @@ def check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, covCe
             return False, Fraction(999)
         a0 = h / (S_Q - bStar)
         lin = Fraction(iv['xLo']) * a0
-        arg = Fraction(iv['xLo']) * a0 / (1 - a0)
-        expB = (1 - Fraction(1) / exp_up(arg, 12)) if arg < 16 else Fraction(1)
-        excCells += p * (lin if lin <= expB else expB)
+        if lin <= cut32:
+            term = lin
+        else:
+            arg = lin / (1 - a0)
+            expB = (1 - Fraction(1) / exp_up(arg, 12)) if arg < 16 else Fraction(1)
+            term = lin if lin <= expB else expB
+        excCells += p * term
     excRest = min(bLoUb * envE['restProb'], uLo * envE['restP'])
     if exactN6 is None:
         excN6 = Fraction(0)
     else:
-        h6 = classlaw_hinge_q(6, bStar) + exactN6['meanRest']
-        h7 = YM1_HI[7] + exactN6['meanRest']
-        if not (h6 < S_Q - bStar and h7 < S_Q - bStar):
+        if not (Fraction(law_y(6, 0, 0)) * SC_LAW_Q + exactN6['meanRest'] < S_Q - bStar and
+                Fraction(law_y(7, 0, 0)) * SC_LAW_Q + exactN6['meanRest'] < S_Q - bStar):
             return False, Fraction(999)
-        a6 = h6 / (S_Q - bStar)
-        a7 = h7 / (S_Q - bStar)
-        lin6 = Fraction(iv['xLo']) * a6
-        arg6 = Fraction(iv['xLo']) * a6 / (1 - a6)
-        expB6 = (1 - Fraction(1) / exp_up(arg6, 12)) if arg6 < 16 else Fraction(1)
-        f6 = lin6 if lin6 <= expB6 else expB6
-        lin7 = Fraction(iv['xLo']) * a7
-        arg7 = Fraction(iv['xLo']) * a7 / (1 - a7)
-        expB7 = (1 - Fraction(1) / exp_up(arg7, 12)) if arg7 < 16 else Fraction(1)
-        f7 = lin7 if lin7 <= expB7 else expB7
+        f6 = classlaw_exc_q(6, iv['xLo'], bStar, exactN6['meanRest'])
+        f7 = classlaw_exc_q(7, iv['xLo'], bStar, exactN6['meanRest'])
         t8 = min(bLoUb * Fraction(1 << b) * exactN6['pBin8Ge'], uLo * exactN6['price8Ge'])
         excN6 = (bLoUb * Fraction(1 << b) * (exactN6['pBin6'] * f6 + exactN6['pBin7'] * f7) + t8 + binE) / (2 * uLo)
     excRat = ((bLoUb * excCells + excRest) / (1 - envE['tail']) + binE) / (2 * uLo) + excN6
@@ -662,19 +705,20 @@ def check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, covCe
     price2Rat = (uHi * lwHi / 2) * meanP_mul
     pfLo = 1 - Fraction(1) / (S_Q - Fraction(iv['xHi']))
     wMinArg = Fraction(2 * iv['xHi']) / (S_Q - Fraction(iv['xHi']) - 1)
-    wMinLo = Fraction(1) / exp_up(wMinArg, 4, 64)
+    wMinLo = Fraction(1) / exp_up(wMinArg, 10, 64)
     covAQ = Fraction(N, 1 << b) + Fraction(iv['xHi'] + (Msc - 1) * lmaxHi, S_INT)
     c1Q = Fraction(2) - Fraction(1, 1 << (H - b))
     l1Q = covAQ + uHi * c1Q
     bLo_ok = (iv['bLo'] <= (1 - uLo) * (1 - uLo)) or (
-        Fraction(iv['xLo']) / (S_Q - 1) < 16 and iv['bLo'] * exp_up(Fraction(iv['xLo']) / (S_Q - 1), 10, 64) <= 1 - uLo)
+        Fraction(iv['xLo']) / (S_Q - 1) < 16 and iv['bLo'] * exp_up(Fraction(iv['xLo']) / (S_Q - 1), 14, 64) <= 1 - uLo)
     bHi_ok = (iv['bHi'] <= (1 - Fraction(1, S_INT)) * (1 - uHi) * (1 - uHi)) or (
-        Fraction(iv['xHi']) / (S_Q - 1) < 16 and iv['bHi'] * exp_up(Fraction(iv['xHi']) / (S_Q - 1), 10, 64) <= (1 - Fraction(1, S_INT)) * (1 - uHi))
+        Fraction(iv['xHi']) / (S_Q - 1) < 16 and iv['bHi'] * exp_up(Fraction(iv['xHi']) / (S_Q - 1), 14, 64) <= (1 - Fraction(1, S_INT)) * (1 - uHi))
     okCommon = (1 <= iv['xLo'] <= iv['xHi'] and 2 * iv['xHi'] < S_INT and
                 iv['xHi'] + (1 << 32) + (Msc - 1) * lmaxHi + (2 * Msc - 1) <= S_INT and
-                xlw < 16 and wMinArg < 16 and iv['excIdx'] < len(excTabs) and
+                (rTilt - 1) * xlw < 4096 and wMinArg < 16 and iv['excIdx'] < len(excTabs) and
                 0 <= bStar < S_Q and cStar >= 0 and uLo * cStar < 16 and
-                (cStar <= 1 or (1 - uLo) * exp_up(uLo * cStar, 4, 64) <= 1) and
+                (cStar <= 1 or (1 - uLo) * exp_up(uLo * cStar, 14, 64) <= 1) and
+                bLoUb >= 0 and
                 iv['bLo'] >= 0 and bLo_ok and
                 iv['bHi'] >= 0 and bHi_ok)
     targetRat = (1 - Fraction(1, 1 << 40)) * (1 + Fraction(1, iv['xHi']))
@@ -692,18 +736,20 @@ def check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, covCe
         p1Hinge = meanP_mul
         p1Prob = Fraction(1)
     covCells = Fraction(0)
-    for i, c in enumerate(envE['cells']):
+    cov_mv = envE.get('_cov_mv')
+    if cov_mv is None:
+        cov_mv = [(cell_mean_hi_q(b, 0, envE, c), cell_var_hi_q(b, 0, envE, c)) for c in envE['cells']]
+        envE['_cov_mv'] = cov_mv
+    for i, (m, v) in enumerate(cov_mv):
         p = envE['cellP'][i]
-        cc = covCerts[i]
-        m = cell_mean_hi_q(b, 0, envE, c)
-        lin = (covAQ / 2 + uHi * (c1Q + cc['thr']) / 6) * (uHi * m) + cc['cert']['val']
+        lin = (covAQ / 2 + uHi * c1Q / 6) * (uHi * m) + (uHi * uHi / 6) * (m * m + v)
         covCells += p * (lin if lin <= 1 else Fraction(1))
     covRat = ((covCells + envE['restProb']) / (1 - envE['tail']) + binE) / 2
     if not iv['useBellman']:
         tot = lossRat + excRat + gNewRat
         return (okCommon and tot <= targetRat), tot - targetRat
     ccArg = Fraction(iv['xHi'] * (V + 1)) / (S_Q - Fraction(V + 1))
-    ccLo = Fraction(1) / exp_up(ccArg, 4, 64)
+    ccLo = Fraction(1) / exp_up(ccArg, 10, 64)
     dcap = iv['bHi'] / NB
     sCap = iv['rCap'] * iv['bHi']
     hRat = (uHi * p1Hinge + (l1Q + uHi * p1Thr) * p1Prob) / 2
@@ -944,6 +990,23 @@ def build_chernoff_leaf_exact(b: int, env, c, var: int, is_cap5: bool, thr: Frac
 
     if thr_f <= 0:
         return best_ch
+
+    # Candidate mode 3 (Cantelli one-sided Chebyshev, prob tail without 5-cap): zero expUp, beats Chernoff near mean!
+    if (not is_hinge) and (not is_cap5):
+        mHi_q = cell_mean_hi_q(b, var, env, c)
+        if thr > mHi_q:
+            delta_q = thr - mHi_q
+            vHi_q = cell_var_hi_q(b, var, env, c)
+            val_cant = rup_rel(vHi_q / (vHi_q + delta_q * delta_q), 40)
+            if val_cant < best_ch['val']:
+                ch3 = dict(
+                    mode=3, t=Fraction(0), sM=0, jE=0,
+                    mSm=Fraction(0), m4=Fraction(0), m6=Fraction(0), m7=Fraction(0), m8=Fraction(0), m9=Fraction(0),
+                    negVal=Fraction(0), val=val_cant,
+                )
+                if check_chernoff_leaf_q(b, var, is_cap5, env, c, thr, is_hinge, ch3):
+                    best_ch = ch3
+                    best_val = float(ch3['val'])
 
     def eval_mode1_flt(t_f):
         sm_ex = 0.0
@@ -1233,38 +1296,8 @@ def build_prob_table_exact(b: int, env, var: int, thr: Fraction):
     return dict(thr=thr, certs=certs)
 
 
-def build_cov_certs_exact(b: int, N: int, envE):
-    """Per-cell probability-tail certificates optimizing `covFnW` at the binding budget `u ≈ 0.017`."""
-    u_ref = 0.017
-    covAQ_ref = N / float(1 << b) + u_ref
-    c1Q_ref = 2.0 - 2.0 ** (-(H - b))
-    covCerts = []
-    triv_lf = dict(
-        mode=0, t=Fraction(0), sM=0, jE=0,
-        mSm=Fraction(0), m4=Fraction(0), m6=Fraction(0), m7=Fraction(0), m8=Fraction(0), m9=Fraction(0),
-        negVal=Fraction(0), val=Fraction(1),
-    )
-    triv_ch = dict(kind='leaf', leaf=triv_lf, val=Fraction(1))
-    for c in envE['cells']:
-        m_f = float(cell_mean_hi_q(b, 0, envE, c))
-        best = dict(thr=Fraction(0), cert=triv_ch)
-        best_sc = 1.0
-        if m_f < 60.0:
-            for off in (0.03, 0.06, 0.10, 0.15, 0.22, 0.32, 0.45, 0.65, 0.95, 1.4, 2.0, 3.2, 5.0):
-                thr_q = dyadic_near(m_f + off, 8)
-                ch = build_chernoff_exact(b, envE, c, 0, thr_q, False)
-                lin_f = (covAQ_ref / 2.0 + u_ref * (c1Q_ref + float(thr_q)) / 6.0) * (u_ref * m_f) + float(ch['val'])
-                sc = min(1.0, lin_f)
-                if sc < best_sc:
-                    best_sc = sc
-                    best = dict(thr=thr_q, cert=ch)
-        assert check_chernoff_q(b, 0, False, envE, c, best['thr'], False, best['cert'])
-        covCerts.append(best)
-    return covCerts
-
-
 # Staircase rEff levels (all satisfy (K+1)*(2 - rEff) <= NB * rEff, i.e. rEff >= 36/1579 ≈ 0.0228).
-R_GRID = (0.499, 0.498, 0.495, 0.49, 0.48, 0.47, 0.46, 0.45, 0.44, 0.42, 0.40, 0.38, 0.35, 0.32, 0.28, 0.24, 0.20, 0.16, 0.13, 0.10, 0.075, 0.055, 0.04, 0.03, 0.0235)
+R_GRID = (0.499, 0.498, 0.495, 0.492, 0.49, 0.485, 0.48, 0.47, 0.46, 0.45, 0.44, 0.42, 0.40, 0.38, 0.35, 0.32, 0.28, 0.24, 0.20, 0.16, 0.13, 0.10, 0.075, 0.055, 0.04, 0.03, 0.0235, 0.02285)
 R_CAP_GRID = R_GRID
 
 
@@ -1274,7 +1307,7 @@ def build_delta_cands_exact(b: int, envD):
     r_vals = sorted(set(dyadic_near(r, 10) for r in R_GRID))
     for idx, c in enumerate(envD['cells']):
         p_nom = float(cell_mean_hi_q(b, 0, envD, c))
-        if p_nom >= 1.98:
+        if p_nom >= 2.35:
             continue
         for rEff in r_vals:
             if Fraction(K + 1) * (2 - rEff) > NB * rEff:
@@ -1288,19 +1321,28 @@ def build_delta_cands_exact(b: int, envD):
 
 def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float = 3.1,
                    min_pcell: float = 2e-7, verbose: bool = True, max_depth: int = 11,
-                   kMax_exc: int = 36, split_n4_cells=None, use_exact_n6=None):
+                   kMax_exc: int = None, kMax_del: int = None, split_n4_exc=None, split_n4_del=None,
+                   min_pcell_exc: float = None, use_exact_n6=None, fail_fast: bool = False):
     t0 = time.time()
-    if split_n4_cells is None:
-        split_n4_cells = ((0, 0, 0, 0), (1, 0, 0, 0)) if b == 30 else ()
+    if split_n4_del is None:
+        split_n4_del = ((0, 0, 0, 0), (1, 0, 0, 0)) if b == 30 else ()
+    if split_n4_exc is None:
+        split_n4_exc = ((1, 0, 0, 0),) if b == 30 else ()
+    if min_pcell_exc is None:
+        min_pcell_exc = max(min_pcell, 1e-9) if b == 30 else min_pcell
+    if kMax_exc is None:
+        kMax_exc = 23 if b == 20 else 22
+    if kMax_del is None:
+        kMax_del = 5 if b == 20 else 6
     if use_exact_n6 is None:
         use_exact_n6 = (b == 20)
     # Only the excess/mean estimates multiply the tail by 2^160. Delta is capped by bHi / 1561.
-    envE = build_pois_env_exact(b, N, kMax_exc, d_exc, min_pcell, split_n4_cells=split_n4_cells)
-    envD = build_pois_env_exact(b, N, 7, d_del, min_pcell, split_n4_cells=split_n4_cells)
+    envE = build_pois_env_exact(b, N, kMax_exc, d_exc, min_pcell_exc, split_n4_cells=split_n4_exc)
+    envD = build_pois_env_exact(b, N, kMax_del, d_del, min_pcell, split_n4_cells=split_n4_del)
     exactN6 = build_exact_n6_exact(b, N, kMax_exc) if use_exact_n6 else None
     if verbose:
         print(f"[b={b} N={N}] envs built ({len(envE['cells'])}/{len(envD['cells'])} cells, "
-              f"tail={float(envE['tail']):.3e}/{float(envD['tail']):.3e}, exactN6={use_exact_n6}) in {time.time()-t0:.1f}s", flush=True)
+              f"tail={float(envE['tail']):.3e}/{float(envD['tail']):.3e}, kMaxE={kMax_exc}, exactN6={use_exact_n6}) in {time.time()-t0:.1f}s", flush=True)
 
     # Build deltaCands and group by cell (sorted by ascending rEff)
     deltaCands = build_delta_cands_exact(b, envD)
@@ -1314,12 +1356,11 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
     if verbose:
         print(f"[b={b} N={N}] {len(deltaCands)} delta candidates in {time.time()-t0:.1f}s", flush=True)
 
-    # Build paired nearTabs (hinge at P_1) & p1Tabs (prob tail at P_1) and per-cell covCerts
+    # Build paired nearTabs (hinge at P_1) & p1Tabs (prob tail at P_1)
     p1_thrs = [dyadic_near(thr_f, 8) for thr_f in
                [2.5, 3.5, 5.0, 7.0, 10.0, 12.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 22.0, 24.0, 28.0, 36.0, 48.0]]
     nearTabs = [build_hinge_table_exact(b, envE, 0, t) for t in p1_thrs]
     p1Tabs = [build_prob_table_exact(b, envE, 0, t) for t in p1_thrs]
-    covCerts = build_cov_certs_exact(b, N, envE)
 
     # Build excTabs for bStar values needed across uLo ∈ [1/S, qCut/S]
     # Exact cStar = 1 gives bStar = 2*S / (S + 2) which is valid for ALL xLo >= 1 via cStar <= 1!
@@ -1329,8 +1370,8 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
         u_test = 2.0 ** u_pow
         if u_test < 0.9:
             c_opt = -flog1p(-u_test) / u_test  # ≈ 1 + u/2 + u^2/3
-            # Back off slightly for expUp(s=4) rounding (error ≈ (u*c)^2 / 32)
-            c_safe = c_opt - (u_test * c_opt) / 24.0 - 1e-6
+            # Back off slightly for expUp(s=14) rounding (error ≈ (u*c)^2 / 32768)
+            c_safe = c_opt - (u_test * c_opt) / 20000.0 - 1e-6
             b_safe = 1.0 + c_safe
             q_val = rdown(dyadic_down(b_safe, 16), 16)
             if q_val > 2 and q_val not in bStar_vals:
@@ -1339,9 +1380,16 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
         q_val = dyadic_near(b_f, 12)
         if q_val not in bStar_vals:
             bStar_vals.append(q_val)
-    # Resolve the switch between cover and probe near the binding intervals.
+    # Resolve the switch between cover and probe near the binding peak.
     bStar_vals.extend(Fraction(2) + Fraction(i, 8192) for i in range(44, 112, 2))
-    bStar_vals.extend(Fraction(2) + Fraction(i, 8192) for i in range(52, 88))
+    bStar_vals.extend(Fraction(2) + Fraction(i, 16384) for i in range(128, 152))
+    bStar_vals.extend(Fraction(2) + Fraction(i, 65536) for i in range(550, 582))
+    if b == 20:
+        bStar_vals.extend(Fraction(2) + Fraction(i, 131072) for i in range(1132, 1158))
+        bStar_vals.extend(Fraction(2) + Fraction(i, 262144) for i in range(2284, 2306))
+    else:
+        bStar_vals.extend(Fraction(2) + Fraction(i, 131072) for i in range(1114, 1142))
+        bStar_vals.extend(Fraction(2) + Fraction(i, 262144) for i in range(2242, 2274))
     bStar_vals = sorted(set(bStar_vals))
     excTabs = [build_hinge_table_exact(b, envE, 0, bs, is_cap5=use_exact_n6) for bs in bStar_vals]
     if verbose:
@@ -1355,7 +1403,7 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
         iv_s = dict(xLo=1, xHi=xs, useBellman=False, useMulDelta=False, excIdx=0,
                     nearIdx=len(nearTabs), p1Idx=len(p1Tabs), bLo=bLo_s, bHi=bHi_s,
                     rCap=Fraction(0), jDel=0, candChoices=[])
-        ok_s, _ = check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, covCerts, deltaCands, iv_s)
+        ok_s, _ = check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, deltaCands, iv_s)
         if ok_s:
             x_small = xs
         else:
@@ -1395,8 +1443,7 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
     # Precompute float tables for instant pre-scoring!
     cellP_E_f = [float(p) for p in envE['cellP']]
     cellM_E_f = [float(cell_mean_hi_q(b, 0, envE, c)) for c in envE['cells']]
-    cov_thr_f = [float(cc['thr']) for cc in covCerts]
-    cov_val_f = [float(cc['cert']['val']) for cc in covCerts]
+    cellV_E_f = [float(cell_var_hi_q(b, 0, envE, c)) for c in envE['cells']]
     cellPLo_D_f = [float(p) for p in envD['cellPLo']]
     exc_h_f = [[float(ch['val']) for ch in et['certs']] for et in excTabs]
     exc_bStar_f = [float(et['thr']) for et in excTabs]
@@ -1404,8 +1451,7 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
         n6_M_f = float(1 << b)
         n6_p6_f = float(exactN6['pBin6']); n6_p7_f = float(exactN6['pBin7']); n6_p8_f = float(exactN6['pBin8Ge'])
         n6_pr8_f = float(exactN6['price8Ge'])
-        n6_h6_f = [float(classlaw_hinge_q(6, et['thr']) + exactN6['meanRest']) for et in excTabs]
-        n6_h7_f = float(YM1_HI[7] + exactN6['meanRest'])
+        n6_mr_f = float(exactN6['meanRest'])
     near_h_sum_f = [sum(cellP_E_f[i] * float(nt['certs'][i]['val']) for i in range(len(cellP_E_f))) for nt in nearTabs]
     p1_h_sum_f = [sum(cellP_E_f[i] * float(pt['certs'][i]['val']) for i in range(len(cellP_E_f))) for pt in p1Tabs]
     tailE_f = float(envE['tail']); tailD_f = float(envD['tail'])
@@ -1422,19 +1468,19 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
         lwHi = Fraction(2 * Msc - 1) / (Fraction(Msc) * denHi)
         pfLo = 1 - Fraction(1) / (S_Q - Fraction(xHi))
         wMinArg = Fraction(2 * xHi) / (S_Q - Fraction(xHi) - 1)
-        wMinLo = Fraction(1) / exp_up(wMinArg, 4, 64)
+        wMinLo = Fraction(1) / exp_up(wMinArg, 10, 64)
         ccArg = Fraction(xHi * (V + 1)) / (S_Q - Fraction(V + 1))
-        ccLo = Fraction(1) / exp_up(ccArg, 4, 64)
+        ccLo = Fraction(1) / exp_up(ccArg, 10, 64)
         covAQ = Fraction(N, 1 << b) + Fraction(xHi + (Msc - 1) * lmaxHi, S_INT)
         c1Q = Fraction(2) - Fraction(1, 1 << (H - b))
         l1Q = covAQ + uHi * c1Q
 
-        # Exact bLo and bHi: max of Bernoulli (exact for tiny x) and expUp(s=10) (tight for large x)!
+        # Exact bLo and bHi: max of Bernoulli (exact for tiny x) and expUp(s=14) (tight for large x)!
         bLo_ber = (1 - uLo) * (1 - uLo)
-        bLo_exp = rdown((1 - uLo) / exp_up(Fraction(xLo) / (S_Q - 1), 10, 64), 56)
+        bLo_exp = rdown((1 - uLo) / exp_up(Fraction(xLo) / (S_Q - 1), 14, 64), 56)
         bLo = bLo_ber if bLo_ber >= bLo_exp else bLo_exp
         bHi_ber = (1 - Fraction(1, S_INT)) * (1 - uHi) * (1 - uHi)
-        bHi_exp = rdown((1 - Fraction(1, S_INT)) * (1 - uHi) / exp_up(Fraction(xHi) / (S_Q - 1), 10, 64), 56)
+        bHi_exp = rdown((1 - Fraction(1, S_INT)) * (1 - uHi) / exp_up(Fraction(xHi) / (S_Q - 1), 14, 64), 56)
         bHi = bHi_ber if bHi_ber >= bHi_exp else bHi_exp
 
         # Pick best valid excIdx (float pre-score all valid excTabs, then check top 2 exactly!)
@@ -1442,7 +1488,7 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
         for idx, et in enumerate(excTabs):
             bs = et['thr']
             cs = bs / (1 - bs / S_Q) - 1
-            if cs >= 0 and uLo * cs < 16 and (cs <= 1 or (1 - uLo) * exp_up(uLo * cs, 4, 64) <= 1):
+            if cs >= 0 and uLo * cs < 16 and (cs <= 1 or (1 - uLo) * exp_up(uLo * cs, 14, 64) <= 1):
                 valid_exc.append(idx)
         assert valid_exc, f"No valid excTab for xLo={xLo}"
 
@@ -1459,10 +1505,8 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
             er = min(bLoUb_f * restProb_E_f, uLo_f * restP_E_f)
             exc_rat_f = ((bLoUb_f * ec + er) / (1.0 - tailE_f)) / (2.0 * uLo_f)
             if exactN6 is not None:
-                a6 = n6_h6_f[idx] / (S_FLT - bs_f)
-                a7 = n6_h7_f / (S_FLT - bs_f)
-                l6 = xLo * a6; f6 = min(l6, -fexpm1(-l6) if l6 < 50.0 else 1.0)
-                l7 = xLo * a7; f7 = min(l7, -fexpm1(-l7) if l7 < 50.0 else 1.0)
+                f6 = classlaw_exc_f(6, xLo, bs_f, n6_mr_f)
+                f7 = classlaw_exc_f(7, xLo, bs_f, n6_mr_f)
                 t8_f = min(bLoUb_f * n6_M_f * n6_p8_f, uLo_f * n6_pr8_f)
                 exc_rat_f += (bLoUb_f * n6_M_f * (n6_p6_f * f6 + n6_p7_f * f7) + t8_f) / (2.0 * uLo_f)
             exc_scores.append((exc_rat_f, idx))
@@ -1479,7 +1523,7 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
                       excIdx=excIdx, nearIdx=len(nearTabs), p1Idx=len(p1Tabs),
                       bLo=bLo, bHi=bHi, rCap=Fraction(0), jDel=0,
                       candChoices=[])
-            ok, margin = check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, covCerts, deltaCands, iv)
+            ok, margin = check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, deltaCands, iv)
             if (ok and not best_ok) or (ok == best_ok and margin < best_margin):
                 best_ok = ok; best_margin = margin; best_iv = iv
             if ok and margin < Fraction(-1, 200):
@@ -1505,7 +1549,8 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
         uHi1_f = (xHi - 1) / S_FLT
         covAQ_f = float(covAQ); c1Q_f = float(c1Q); l1Q_f = float(l1Q)
         covCells_f = sum(
-            cellP_E_f[i] * min(1.0, (covAQ_f / 2.0 + uHi_f * (c1Q_f + cov_thr_f[i]) / 6.0) * (uHi_f * cellM_E_f[i]) + cov_val_f[i])
+            cellP_E_f[i] * min(1.0, (covAQ_f / 2.0 + uHi_f * c1Q_f / 6.0) * (uHi_f * cellM_E_f[i]) +
+                               (uHi_f * uHi_f / 6.0) * (cellM_E_f[i] * cellM_E_f[i] + cellV_E_f[i]))
             for i in range(len(cellP_E_f))
         )
         covRat_f = ((covCells_f + restProb_E_f) / (1.0 - tailE_f)) / 2.0
@@ -1534,10 +1579,10 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
                 for idx_e, (j, rq, rf, kf) in enumerate(env_items):
                     arg = uHi1_f * NB * rf
                     ef = -fexpm1(-arg)
-                    # Check if skipping this intermediate point loses <= 1e-5
+                    # Check if skipping this intermediate point loses <= 1e-6
                     if idx_e + 1 < len(env_items):
                         next_k = env_items[idx_e + 1][3]
-                        if (ef - prev_e) * (kf - next_k) < 1e-5:
+                        if (ef - prev_e) * (kf - next_k) < 1e-6:
                             continue
                     if ef > prev_e and kf > 0.0:
                         cell_sc += (ef - prev_e) * kf
@@ -1585,7 +1630,7 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
                           excIdx=excIdx, nearIdx=ni, p1Idx=pi,
                           bLo=bLo, bHi=bHi, rCap=rCap_try, jDel=jDel,
                           candChoices=choices_raw)
-                ok, margin = check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, covCerts, deltaCands, iv)
+                ok, margin = check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, deltaCands, iv)
                 if (ok and not best_ok) or (ok == best_ok and margin < best_margin):
                     best_ok = ok; best_margin = margin; best_iv = iv
                 if ok and margin < Fraction(-1, 500):
@@ -1602,10 +1647,16 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
         ok, iv, margin = solve_interval(xLo, xHi)
         if not ok and depth < max_depth and xLo >= (1 << 116) and xHi > xLo + 1:
             mid = int(math.isqrt(xLo * xHi))
+            if fail_fast and depth <= 2:
+                ok_pt, _, m_pt = solve_interval(mid, mid)
+                if not ok_pt:
+                    return None, float(m_pt), (mid, mid, None)
             if xLo < mid < xHi:
                 stack.append((mid + 1, xHi, depth + 1))
                 stack.append((xLo, mid, depth + 1))
                 continue
+        if not ok and fail_fast:
+            return None, float(margin), (xLo, xHi, iv['useBellman'] if iv is not None else None)
         final_ivs.append((ok, iv, margin))
         if margin > worst_margin:
             worst_margin = margin; worst_iv = (xLo, xHi, iv['useBellman'] if iv is not None else None)
@@ -1618,26 +1669,91 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
     if not all_ok:
         return None, float(worst_margin), worst_iv
 
-    # Reuse thresholds from the tight intervals wherever they also suffice on easier
-    # ones. Each distinct threshold costs a whole table of kernel MGF checks.
-    chosen = []
+    # Provably optimal interval-stabbing minimization of `excTabs`!
+    # Each interval passes on a contiguous range [lo, hi] of excIdx; picking the minimum
+    # hitting set of those intervals minimizes the number of UExc* kernel modules.
     ivs_only = [iv for _, iv, _ in final_ivs]
-    for _, iv, _ in sorted(final_ivs, key=lambda row: row[2], reverse=True):
-        orig = iv['excIdx']
-        if orig in chosen:
-            continue
-        for idx in sorted(chosen, reverse=True):
-            if idx > orig:
-                continue
-            iv['excIdx'] = idx
-            if check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, covCerts, deltaCands, iv)[0]:
-                break
+    exc_ranges = []
+    for k_iv, iv in enumerate(ivs_only):
+        hi = iv['excIdx']
+        # Fast-path: check 0 first (passes for most easy intervals) and hi - 1 (fails for ultra-tight ones)
+        if hi == 0:
+            lo = 0
         else:
-            iv['excIdx'] = orig
-            chosen.append(orig)
+            iv['excIdx'] = 0
+            if check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, deltaCands, iv)[0]:
+                lo = 0
+            else:
+                iv['excIdx'] = hi - 1
+                if not check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, deltaCands, iv)[0]:
+                    lo = hi
+                else:
+                    l_bs, r_bs = 1, hi - 1
+                    while l_bs < r_bs:
+                        m_bs = (l_bs + r_bs) // 2
+                        iv['excIdx'] = m_bs
+                        if check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, deltaCands, iv)[0]:
+                            r_bs = m_bs
+                        else:
+                            l_bs = m_bs + 1
+                    lo = l_bs
+        iv['excIdx'] = hi
+        exc_ranges.append((lo, hi, k_iv))
+    # Sort by right endpoint `hi` ascending and greedily stab!
+    exc_ranges.sort(key=lambda t: (t[1], t[0]))
+    chosen_exc = []
+    for lo, hi, k_iv in exc_ranges:
+        # Check if any already-chosen point in [lo, hi] works (prefer largest)
+        iv = ivs_only[k_iv]
+        stabbed = False
+        for p in reversed(chosen_exc):
+            if p < lo:
+                break
+            if p <= hi:
+                iv['excIdx'] = p
+                if check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, deltaCands, iv)[0]:
+                    stabbed = True
+                    break
+        if not stabbed:
+            iv['excIdx'] = hi
+            if hi not in chosen_exc:
+                chosen_exc.append(hi)
+                chosen_exc.sort()
     used_exc = sorted(set(iv['excIdx'] for iv in ivs_only))
     exc_map = {old: new for new, old in enumerate(used_exc)}
     excTabs_p = [excTabs[i] for i in used_exc]
+
+    # Also greedily minimize paired (nearIdx, p1Idx) tables (each pair costs 2 full cell tables!).
+    # Try dropping each used p1 index (from least-used first) if every Bellman interval using it
+    # still passes under one of the remaining used indices (or without tables).
+    bell_ivs = [iv for iv in ivs_only if iv['useBellman'] and iv['nearIdx'] < len(nearTabs)]
+    used_p1_set = sorted(set(iv['p1Idx'] for iv in bell_ivs))
+    # Order candidates to drop by ascending usage count
+    usage = {pi: sum(1 for iv in bell_ivs if iv['p1Idx'] == pi) for pi in used_p1_set}
+    for pi_drop in sorted(used_p1_set, key=lambda x: usage[x]):
+        alts = [x for x in used_p1_set if x != pi_drop] + [len(nearTabs)]
+        affected = [iv for iv in bell_ivs if iv['p1Idx'] == pi_drop]
+        reassigned = []
+        can_drop = True
+        for iv in affected:
+            orig_n, orig_p = iv['nearIdx'], iv['p1Idx']
+            found = None
+            for alt in alts:
+                iv['nearIdx'] = alt
+                iv['p1Idx'] = alt
+                if check_interval_q(b, N, envE, envD, exactN6, excTabs, nearTabs, p1Tabs, deltaCands, iv)[0]:
+                    found = alt
+                    break
+            iv['nearIdx'], iv['p1Idx'] = orig_n, orig_p
+            if found is None:
+                can_drop = False
+                break
+            reassigned.append((iv, found))
+        if can_drop:
+            for iv, alt in reassigned:
+                iv['nearIdx'] = alt
+                iv['p1Idx'] = alt
+            used_p1_set.remove(pi_drop)
 
     used_near = sorted(set(iv['nearIdx'] for iv in ivs_only if iv['useBellman'] and iv['nearIdx'] < len(nearTabs)))
     near_map = {old: new for new, old in enumerate(used_near)}
@@ -1673,14 +1789,14 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
     for iv in ivs_p:
         assert iv['xLo'] <= cur <= iv['xHi'], f"Cover gap at {cur} vs {iv['xLo']}..{iv['xHi']}"
         cur = iv['xHi'] + 1
-        ok, _ = check_interval_q(b, N, envE, envD, exactN6, excTabs_p, nearTabs_p, p1Tabs_p, covCerts, deltaCands_p, iv)
+        ok, _ = check_interval_q(b, N, envE, envD, exactN6, excTabs_p, nearTabs_p, p1Tabs_p, deltaCands_p, iv)
         assert ok, f"Pruned interval failed: {iv['xLo']}..{iv['xHi']}"
     assert qCut < cur
 
     cert = dict(
         b=b, N=N, qCut=qCut,
         envExc=envE, envDelta=envD, exactN6=exactN6,
-        excTabs=excTabs_p, nearTabs=nearTabs_p, p1Tabs=p1Tabs_p, covCerts=covCerts,
+        excTabs=excTabs_p, nearTabs=nearTabs_p, p1Tabs=p1Tabs_p,
         deltaCands=deltaCands_p, intervals=ivs_p,
     )
     if verbose:
@@ -1763,8 +1879,14 @@ def fmt_dc(dc) -> str:
             f"  pCut := {fmt_chernoff(dc['pCut'])}\n"
             f"}}")
 
-def fmt_cov_cert(cc) -> str:
-    return f"⟨{fmt_q(cc['thr'])}, {fmt_chernoff(cc['cert'])}⟩"
+def fmt_bintree(items, fmt_elem) -> str:
+    n = len(items)
+    if n == 0:
+        return ".empty"
+    if n == 1:
+        return f"(.leaf {fmt_elem(items[0])})"
+    half = n // 2
+    return f"(.node {half} {fmt_bintree(items[:half], fmt_elem)} {fmt_bintree(items[half:], fmt_elem)})"
 
 def fmt_iv(iv) -> str:
     chs = ", ".join("[" + ", ".join(str(j) for j in ch_list) + "]" for ch_list in iv['candChoices'])
@@ -1802,20 +1924,34 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
     exc_chunks = chunks(cert['excTabs'], 1)
     near_chunks = chunks(cert['nearTabs'], 1)
     p1_chunks = chunks(cert['p1Tabs'], 1)
-    dc_chunks = chunks(cert['deltaCands'], 12)
+    dc_chunks = chunks(cert['deltaCands'], 24)
     iv_chunks = chunks(cert['intervals'], IV_PER_DECL)
     iv_mods = chunks(list(range(len(iv_chunks))), IV_DECLS_PER_MODULE)
     n_cells = len(cert['envExc']['cells'])
     n_parts = max(1, -(-n_cells // HINGE_PARTS_CELLS))
     cell_parts = [(n_cells * i // n_parts, n_cells * (i + 1) // n_parts) for i in range(n_parts)]
-    cert_header = [
-        "module", "", f"public import {mod_prefix}.UData", "",
-        "@[expose] public section", "",
-        "namespace leanSphincs.Security.Unified", "",
-        "set_option maxRecDepth 1000000",
-        "set_option maxHeartbeats 0",
-        "set_option Elab.async false", "",
-    ]
+
+    def make_cert_header(imports):
+        return (
+            ["module", ""] +
+            [f"public import {m}" for m in imports] +
+            ["", "@[expose] public section", "",
+             "namespace leanSphincs.Security.Unified", "",
+             "set_option maxRecDepth 1000000",
+             "set_option maxHeartbeats 0",
+             "set_option Elab.async false", ""]
+        )
+
+    def make_data_header(imports=("Proof.Checkers.Unified",)):
+        return (
+            ["module", ""] +
+            [f"public import {m}" for m in imports] +
+            ["", "@[expose] public section", "",
+             "namespace leanSphincs.Security.Unified", "",
+             "set_option exponentiation.threshold 512",
+             "set_option maxRecDepth 1000000",
+             "set_option maxHeartbeats 0", ""]
+        )
 
     def hinge_lines(lst: str, var: int, n_tabs: int, is_prob: bool = False, is_cap5: bool = False):
         """The check of a table list `lst` (`var` 0 or 1) against `envExc`: by cell ranges for one table."""
@@ -1841,52 +1977,6 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
         ]
         return lines
 
-    # 1. Data.lean (all data definitions, zero proof checks!)
-    data_lines = [
-        "module",
-        "",
-        "public import Proof.Checkers.Unified",
-        "",
-        "@[expose] public section",
-        "",
-        "namespace leanSphincs.Security.Unified",
-        "",
-        "set_option exponentiation.threshold 512",
-        "set_option maxRecDepth 1000000",
-        "",
-        f"def envExc_{tag} : PoisEnvCert :=\n{fmt_env(cert['envExc'])}\n",
-        f"def envDelta_{tag} : PoisEnvCert :=\n{fmt_env(cert['envDelta'])}\n",
-        f"def exactN6_{tag} : Option ExactN6Cert := {fmt_exact_n6(cert['exactN6'])}\n",
-    ]
-    for ci, ch in enumerate(exc_chunks):
-        body = ",\n".join(fmt_hinge_tab(t) for t in ch)
-        data_lines.append(f"def excTabs_{tag}_{ci} : List HingeTableCert := [\n{body}]\n")
-    exc_concat = " ++ ".join(f"excTabs_{tag}_{ci}" for ci in range(len(exc_chunks)))
-    data_lines.append(f"def excTabs_{tag} : List HingeTableCert := {exc_concat}\n")
-
-    for ci, ch in enumerate(near_chunks):
-        body = ",\n".join(fmt_hinge_tab(t) for t in ch)
-        data_lines.append(f"def nearTabs_{tag}_{ci} : List HingeTableCert := [\n{body}]\n")
-    near_concat = " ++ ".join(f"nearTabs_{tag}_{ci}" for ci in range(len(near_chunks)))
-    data_lines.append(f"def nearTabs_{tag} : List HingeTableCert := {near_concat}\n")
-    for ci, ch in enumerate(p1_chunks):
-        body = ",\n".join(fmt_hinge_tab(t) for t in ch)
-        data_lines.append(f"def p1Tabs_{tag}_{ci} : List HingeTableCert := [\n{body}]\n")
-    p1_concat = " ++ ".join(f"p1Tabs_{tag}_{ci}" for ci in range(len(p1_chunks)))
-    data_lines.append(f"def p1Tabs_{tag} : List HingeTableCert := {p1_concat}\n")
-
-    cov_body = ",\n  ".join(fmt_cov_cert(cc) for cc in cert['covCerts'])
-    data_lines.append(f"def covCerts_{tag} : List CovCellCert := [\n  {cov_body}]\n")
-
-    for ci, ch in enumerate(dc_chunks):
-        body = ",\n".join(fmt_dc(dc) for dc in ch)
-        data_lines.append(f"def deltaCands_{tag}_{ci} : List DeltaCandCert := [\n{body}]\n")
-    dc_concat = " ++ ".join(f"deltaCands_{tag}_{ci}" for ci in range(len(dc_chunks)))
-    data_lines.append(f"def deltaCands_{tag} : List DeltaCandCert := {dc_concat}\n")
-
-    for ci, ch in enumerate(iv_chunks):
-        body = ",\n".join(fmt_iv(iv) for iv in ch)
-        data_lines.append(f"def intervals_{tag}_{ci} : List IntervalCert := [\n{body}]\n")
     # Keep the proof and the corresponding expression at logarithmic depth.
     def combine(parts, op):
         if len(parts) == 1:
@@ -1894,11 +1984,139 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
         mid = len(parts) // 2
         return op(combine(parts[:mid], op), combine(parts[mid:], op))
 
+    # 1. Parallel data modules (each checker imports only the small data slice it needs!)
+    data_submods = []
+
+    # 1a. UDataEnv.lean
+    env_data_lines = make_data_header() + [
+        f"def envExc_{tag} : PoisEnvCert :=\n{fmt_env(cert['envExc'])}\n",
+        f"def envDelta_{tag} : PoisEnvCert :=\n{fmt_env(cert['envDelta'])}\n",
+        f"def exactN6_{tag} : Option ExactN6Cert := {fmt_exact_n6(cert['exactN6'])}\n",
+        "end leanSphincs.Security.Unified\n",
+    ]
+    with open(os.path.join(out_dir, "UDataEnv.lean"), "w") as f:
+        f.write("\n".join(env_data_lines))
+    data_submods.append(f"{mod_prefix}.UDataEnv")
+
+    # 1b. UDataExc{g}.lean (4 excTabs per file so all elaborate in parallel)
+    EXC_DATA_GROUP = 4
+    exc_data_groups = chunks(list(range(len(exc_chunks))), EXC_DATA_GROUP)
+    exc_to_data_mod = {}
+    for gi, cis in enumerate(exc_data_groups):
+        mname = f"UDataExc{gi}"
+        full_m = f"{mod_prefix}.{mname}"
+        data_submods.append(full_m)
+        lines = make_data_header()
+        for ci in cis:
+            exc_to_data_mod[ci] = full_m
+            body = ",\n".join(fmt_hinge_tab(t) for t in exc_chunks[ci])
+            lines.append(f"def excTabs_{tag}_{ci} : List HingeTableCert := [\n{body}]\n")
+        lines.append("end leanSphincs.Security.Unified\n")
+        with open(os.path.join(out_dir, f"{mname}.lean"), "w") as f:
+            f.write("\n".join(lines))
+
+    # 1c. UDataNear.lean (nearTabs + p1Tabs)
+    near_data_lines = make_data_header()
+    for ci, ch in enumerate(near_chunks):
+        body = ",\n".join(fmt_hinge_tab(t) for t in ch)
+        near_data_lines.append(f"def nearTabs_{tag}_{ci} : List HingeTableCert := [\n{body}]\n")
+    near_concat = " ++ ".join(f"nearTabs_{tag}_{ci}" for ci in range(len(near_chunks)))
+    near_data_lines.append(f"def nearTabs_{tag} : List HingeTableCert := {near_concat}\n")
+    for ci, ch in enumerate(p1_chunks):
+        body = ",\n".join(fmt_hinge_tab(t) for t in ch)
+        near_data_lines.append(f"def p1Tabs_{tag}_{ci} : List HingeTableCert := [\n{body}]\n")
+    p1_concat = " ++ ".join(f"p1Tabs_{tag}_{ci}" for ci in range(len(p1_chunks)))
+    near_data_lines.append(f"def p1Tabs_{tag} : List HingeTableCert := {p1_concat}\n")
+    near_data_lines.append("end leanSphincs.Security.Unified\n")
+    with open(os.path.join(out_dir, "UDataNear.lean"), "w") as f:
+        f.write("\n".join(near_data_lines))
+    data_submods.append(f"{mod_prefix}.UDataNear")
+
+    # 1d. UDataCands{g}.lean (12 dc_chunks per file)
+    DC_DATA_GROUP = 12
+    dc_data_groups = chunks(list(range(len(dc_chunks))), DC_DATA_GROUP)
+    dc_to_data_mod = {}
+    for gi, cis in enumerate(dc_data_groups):
+        mname = f"UDataCands{gi}"
+        full_m = f"{mod_prefix}.{mname}"
+        data_submods.append(full_m)
+        lines = make_data_header()
+        for ci in cis:
+            dc_to_data_mod[ci] = full_m
+            body = ",\n".join(fmt_dc(dc) for dc in dc_chunks[ci])
+            lines.append(f"def deltaCands_{tag}_{ci} : List DeltaCandCert := [\n{body}]\n")
+        lines.append("end leanSphincs.Security.Unified\n")
+        with open(os.path.join(out_dir, f"{mname}.lean"), "w") as f:
+            f.write("\n".join(lines))
+
+    # 1e. UDataIvs{mi}.lean (1-to-1 with UIvs{mi})
+    for mi, cis in enumerate(iv_mods):
+        mname = f"UDataIvs{mi}"
+        full_m = f"{mod_prefix}.{mname}"
+        data_submods.append(full_m)
+        lines = make_data_header()
+        for ci in cis:
+            body = ",\n".join(fmt_iv(iv) for iv in iv_chunks[ci])
+            lines.append(f"def intervals_{tag}_{ci} : List IntervalCert := [\n{body}]\n")
+        lines.append("end leanSphincs.Security.Unified\n")
+        with open(os.path.join(out_dir, f"{mname}.lean"), "w") as f:
+            f.write("\n".join(lines))
+
+    # 1f. UDataAux.lean (Precomputed UnifiedFastAux summaries for O(n) / O(log n) interval checking)
+    envE_c = cert['envExc']
+    envD_c = cert['envDelta']
+    r_grid_aux = sorted(set(dc['rEff'] for dc in cert['deltaCands']))
+    r_map_aux = {r: idx for idx, r in enumerate(r_grid_aux)}
+    dc_leaves = [
+        (dc['cellIdx'], r_map_aux[dc['rEff']], (1 - dc['pCut']['val']) if dc['pCut']['val'] <= 1 else Fraction(0))
+        for dc in cert['deltaCands']
+    ]
+    exc_vals_s = ",\n  ".join(
+        f"({fmt_q(t['thr'])}, [" + ", ".join(fmt_q(ch['val']) for ch in t['certs']) + "])"
+        for t in cert['excTabs']
+    )
+    near_sums_s = ",\n  ".join(
+        f"({fmt_q(t['thr'])}, {fmt_q(sum(p * ch['val'] for p, ch in zip(envE_c['cellP'], t['certs'])))})"
+        for t in cert['nearTabs']
+    )
+    p1_sums_s = ",\n  ".join(
+        f"({fmt_q(t['thr'])}, {fmt_q(sum(p * ch['val'] for p, ch in zip(envE_c['cellP'], t['certs'])))})"
+        for t in cert['p1Tabs']
+    )
+    cov_info_s = ",\n  ".join(
+        f"({fmt_q(p)}, {fmt_q(cell_mean_hi_q(b, 0, envE_c, c))}, {fmt_q(cell_var_hi_q(b, 0, envE_c, c))})"
+        for p, c in zip(envE_c['cellP'], envE_c['cells'])
+    )
+    r_grid_s = ", ".join(fmt_q(r) for r in r_grid_aux)
+    dc_tree_s = fmt_bintree(dc_leaves, lambda e: f"({e[0]}, {e[1]}, {fmt_q(e[2])})")
+    aux_data_lines = make_data_header() + [
+        f"def fastAux_excVals_{tag} : List (ℚ × List ℚ) := [\n  {exc_vals_s}]\n",
+        f"def fastAux_dcTree_{tag} : BinTree (ℕ × ℕ × ℚ) := {dc_tree_s}\n",
+        f"def fastAux_{tag} : UnifiedFastAux where\n"
+        f"  nCellsE := {len(envE_c['cells'])}\n"
+        f"  nCellsD := {len(envD_c['cells'])}\n"
+        f"  dcLen := {len(cert['deltaCands'])}\n"
+        f"  excVals := fastAux_excVals_{tag}\n"
+        f"  nearSums := [\n  {near_sums_s}]\n"
+        f"  p1Sums := [\n  {p1_sums_s}]\n"
+        f"  covInfo := [\n  {cov_info_s}]\n"
+        f"  rGrid := [{r_grid_s}]\n"
+        f"  dcTree := fastAux_dcTree_{tag}\n",
+        "end leanSphincs.Security.Unified\n",
+    ]
+    with open(os.path.join(out_dir, "UDataAux.lean"), "w") as f:
+        f.write("\n".join(aux_data_lines))
+    data_submods.append(f"{mod_prefix}.UDataAux")
+
+    # 1g. UData.lean (tiny aggregator combining parallel data slices into cert_{tag})
+    exc_concat = " ++ ".join(f"excTabs_{tag}_{ci}" for ci in range(len(exc_chunks)))
+    dc_concat = " ++ ".join(f"deltaCands_{tag}_{ci}" for ci in range(len(dc_chunks)))
     iv_concat = combine([f"intervals_{tag}_{ci}" for ci in range(len(iv_chunks))],
                         lambda a, b: f"({a} ++ {b})")
-    data_lines.append(f"def intervals_{tag} : List IntervalCert := {iv_concat}\n")
-
-    data_lines.append(
+    data_lines = make_data_header(data_submods) + [
+        f"def excTabs_{tag} : List HingeTableCert := {exc_concat}\n",
+        f"def deltaCands_{tag} : List DeltaCandCert := {dc_concat}\n",
+        f"def intervals_{tag} : List IntervalCert := {iv_concat}\n",
         f"def cert_{tag} : UnifiedCert where\n"
         f"  qCut := {qCut}\n"
         f"  envExc := envExc_{tag}\n"
@@ -1907,64 +2125,35 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
         f"  excTabs := excTabs_{tag}\n"
         f"  nearTabs := nearTabs_{tag}\n"
         f"  p1Tabs := p1Tabs_{tag}\n"
-        f"  covCerts := covCerts_{tag}\n"
         f"  deltaCands := deltaCands_{tag}\n"
-        f"  intervals := intervals_{tag}\n"
-    )
-    data_lines.append("end leanSphincs.Security.Unified\n")
+        f"  intervals := intervals_{tag}\n",
+        "end leanSphincs.Security.Unified\n",
+    ]
     with open(os.path.join(out_dir, "UData.lean"), "w") as f:
         f.write("\n".join(data_lines))
 
-    # 2. UEnv.lean (checkPoisEnv for envExc, envDelta, exactN6, checkIntervalsCover)
+    # 2. UEnv.lean (checkPoisEnv for envExc, envDelta, exactN6, checkIntervalsCover, checkFastAux)
     n6_stmt = f"(match exactN6_{tag} with | none => true | some n6 => checkExactN6 {D} {H} {b} {K} {A} {N} envExc_{tag}.kMax n6) = true"
     n6_pf = "rfl" if cert['exactN6'] is None else "by decide +kernel"
-    env_lines = [
-        "module",
-        "",
-        f"public import {mod_prefix}.UData",
-        "",
-        "@[expose] public section",
-        "",
-        "namespace leanSphincs.Security.Unified",
-        "",
-        "set_option maxRecDepth 1000000",
-        "set_option maxHeartbeats 0",
-        "set_option Elab.async false",
-        "",
+    env_lines = make_cert_header([f"{mod_prefix}.UData"]) + [
         f"theorem envExc_{tag}_ok : checkPoisEnv {D} {H} {b} {K} {A} {N} envExc_{tag} = true := by decide +kernel",
         f"theorem envDelta_{tag}_ok : checkPoisEnv {D} {H} {b} {K} {A} {N} envDelta_{tag} = true := by decide +kernel",
         f"theorem exactN6_{tag}_ok : {n6_stmt} := {n6_pf}",
         f"theorem cover_{tag}_ok : checkIntervalsCover {qCut} 1 intervals_{tag} = true := by decide +kernel",
+        f"theorem fastAux_{tag}_ok : checkFastAux {D} {H} {b} {K} {A} envExc_{tag} envDelta_{tag} excTabs_{tag} nearTabs_{tag} p1Tabs_{tag} deltaCands_{tag} fastAux_{tag} = true := by decide +kernel",
         "",
         "end leanSphincs.Security.Unified",
     ]
     with open(os.path.join(out_dir, "UEnv.lean"), "w") as f:
         f.write("\n".join(env_lines) + "\n")
 
-    submods = [f"{mod_prefix}.UData", f"{mod_prefix}.UEnv", f"{mod_prefix}.UCov"]
-
-    # 2a. UCov.lean (checkCovCerts for covCerts, chunked by cell ranges)
-    cov_body_lines, cov_pf = [], None
-    for pi, (lo, hi) in enumerate(cell_parts):
-        nm = f"covCerts_{tag}_c{pi}"
-        cov_body_lines.append(
-            f"theorem {nm} : checkCovCells {D} {H} {b} {K} {A} envExc_{tag} covCerts_{tag} {lo} {hi - lo} = true := by decide +kernel"
-        )
-        cov_pf = nm if cov_pf is None else f"(checkCovCells_append {cov_pf} {nm})"
-    cov_body_lines += [
-        f"theorem covCerts_{tag}_ok : checkCovCerts {D} {H} {b} {K} {A} envExc_{tag} covCerts_{tag} = true :=",
-        f"  checkCovCerts_of_cells {n_cells} (by decide +kernel) (by decide +kernel)",
-        f"    {cov_pf}",
-    ]
-    cov_lines = cert_header + cov_body_lines + ["", "end leanSphincs.Security.Unified"]
-    with open(os.path.join(out_dir, "UCov.lean"), "w") as f:
-        f.write("\n".join(cov_lines) + "\n")
+    submods = [f"{mod_prefix}.UData", f"{mod_prefix}.UEnv"]
 
     # 2b. UNear{ci}.lean
     for ci, ch in enumerate(near_chunks):
         mname = f"UNear{ci}"
         submods.append(f"{mod_prefix}.{mname}")
-        lines = cert_header + hinge_lines(f"nearTabs_{tag}_{ci}", 0, len(ch)) + ["", "end leanSphincs.Security.Unified"]
+        lines = make_cert_header([f"{mod_prefix}.UDataEnv", f"{mod_prefix}.UDataNear"]) + hinge_lines(f"nearTabs_{tag}_{ci}", 0, len(ch)) + ["", "end leanSphincs.Security.Unified"]
         with open(os.path.join(out_dir, f"{mname}.lean"), "w") as f:
             f.write("\n".join(lines) + "\n")
 
@@ -1972,7 +2161,7 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
     for ci, ch in enumerate(p1_chunks):
         mname = f"UP1_{ci}"
         submods.append(f"{mod_prefix}.{mname}")
-        lines = cert_header + hinge_lines(f"p1Tabs_{tag}_{ci}", 0, len(ch), is_prob=True) + ["", "end leanSphincs.Security.Unified"]
+        lines = make_cert_header([f"{mod_prefix}.UDataEnv", f"{mod_prefix}.UDataNear"]) + hinge_lines(f"p1Tabs_{tag}_{ci}", 0, len(ch), is_prob=True) + ["", "end leanSphincs.Security.Unified"]
         with open(os.path.join(out_dir, f"{mname}.lean"), "w") as f:
             f.write("\n".join(lines) + "\n")
 
@@ -1981,7 +2170,7 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
     for ci, ch in enumerate(exc_chunks):
         mname = f"UExc{ci}"
         submods.append(f"{mod_prefix}.{mname}")
-        lines = cert_header + hinge_lines(f"excTabs_{tag}_{ci}", 0, len(ch), is_cap5=has_n6) + ["", "end leanSphincs.Security.Unified"]
+        lines = make_cert_header([f"{mod_prefix}.UDataEnv", exc_to_data_mod[ci]]) + hinge_lines(f"excTabs_{tag}_{ci}", 0, len(ch), is_cap5=has_n6) + ["", "end leanSphincs.Security.Unified"]
         with open(os.path.join(out_dir, f"{mname}.lean"), "w") as f:
             f.write("\n".join(lines) + "\n")
 
@@ -1989,25 +2178,19 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
     for ci in range(len(dc_chunks)):
         mname = f"UCands{ci}"
         submods.append(f"{mod_prefix}.{mname}")
-        lines = [
-            "module", "", f"public import {mod_prefix}.UData", "",
-            "@[expose] public section", "",
-            "namespace leanSphincs.Security.Unified", "",
-            "set_option maxRecDepth 1000000",
-            "set_option maxHeartbeats 0",
-            "set_option Elab.async false", "",
+        lines = make_cert_header([f"{mod_prefix}.UDataEnv", dc_to_data_mod[ci]]) + [
             f"theorem deltaCands_{tag}_{ci}_ok : deltaCands_{tag}_{ci}.all (checkDeltaCand {D} {H} {b} {K} {A} envDelta_{tag}) = true := by decide +kernel",
             "", "end leanSphincs.Security.Unified",
         ]
         with open(os.path.join(out_dir, f"{mname}.lean"), "w") as f:
             f.write("\n".join(lines) + "\n")
 
-    # 5. UIvs{ci}.lean
+    # 5. UIvs{ci}.lean (using O(n) / O(log n) checkIntervalFast)
     for mi, cis in enumerate(iv_mods):
         mname = f"UIvs{mi}"
         submods.append(f"{mod_prefix}.{mname}")
-        lines = cert_header + [
-            f"theorem intervals_{tag}_{ci}_ok : intervals_{tag}_{ci}.all (checkInterval {D} {V} {H} {b} {K} {A} {N} envExc_{tag} envDelta_{tag} exactN6_{tag} excTabs_{tag} nearTabs_{tag} p1Tabs_{tag} covCerts_{tag} deltaCands_{tag}) = true := by decide +kernel"
+        lines = make_cert_header([f"{mod_prefix}.UDataEnv", f"{mod_prefix}.UDataAux", f"{mod_prefix}.UDataIvs{mi}"]) + [
+            f"theorem intervals_{tag}_{ci}_ok : intervals_{tag}_{ci}.all (checkIntervalFast {D} {V} {H} {b} {K} {A} {N} envExc_{tag} envDelta_{tag} exactN6_{tag} fastAux_{tag}) = true := by decide +kernel"
             for ci in cis] + ["", "end leanSphincs.Security.Unified"]
         with open(os.path.join(out_dir, f"{mname}.lean"), "w") as f:
             f.write("\n".join(lines) + "\n")
@@ -2036,10 +2219,9 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
         f"    {exc_all_pf}",
         f"    {near_all_pf}",
         f"    {p1_all_pf}",
-        f"    covCerts_{tag}_ok",
         f"    {dc_all_pf}",
         f"    cover_{tag}_ok",
-        f"    {iv_all_pf}",
+        f"    (list_all_imp (checkInterval_of_fast fastAux_{tag}_ok) {iv_all_pf})",
         "", "end leanSphincs.Security.Unified",
     ]
     with open(os.path.join(out_dir, "UCheck.lean"), "w") as f:
@@ -2061,10 +2243,10 @@ and those of the final verification.
 
 Each kept subtree is proved by the unified Monotone-Poissonization + Cell-Thinning + Bellman checker
 (`checkUnifiedCert`, `Checkers/Unified.lean`):
-- `H30/B30.lean` (`r = 30`, 33,965,736 signatures) covers the full budget range `1 ≤ x < 2^159` in a
-  single unified certificate (`UCheck`, importing `UData`, `UEnv`, `UCov`, `UNear*`, `UP1_*`, `UExc*`,
+- `H30/B30.lean` (`r = 30`, 33,981,680 signatures) covers the full budget range `1 ≤ x < 2^159` in a
+  single unified certificate (`UCheck`, importing `UData`, `UEnv`, `UNear*`, `UP1_*`, `UExc*`,
   `UCands*`, `UIvs*`).
-- `H30/B20.lean` (`r = 20`, 130,642 signatures) covers `1 ≤ x ≤ qCut` (`qCut ≈ 0.99 · 2^158`) in its unified
+- `H30/B20.lean` (`r = 20`, 130,687 signatures) covers `1 ≤ x ≤ qCut` (`qCut ≈ 0.99 · 2^158`) in its unified
   certificate (`UCheck`) and closes `[qCut + 1, 2^159]` with one heavy cover (`HeavyCoverData`,
   `HeavyCover`, checked with cushion `K = 1`). -/
 """
@@ -2097,23 +2279,23 @@ namespace leanSphincs.LifetimesH30
 
 open Security ForsPotential
 
-/-- Every instance kept, 33,965,736 signatures. -/
+/-- Every instance kept, 33,981,680 signatures. -/
 theorem kept30_bits (P : Params) (hb0 : 0 < keptHeight topLayer) (hD : digestBits = 160)
     (hv : numChains ≤ 40) (hnb : EncodingCode.neighborBound + 1 = 1561)
     (hH : totalHeight = 30) (hb : subtreeHeight = 30) (hk : forsTrees = 17) (ha : forsHeight = 10)
-    (hV : verifierHashCalls = 900) (hN : signatureLimit = 33965736) :
+    (hV : verifierHashCalls = 900) (hN : signatureLimit = 33981680) :
     SecurityBits P 159 902 := by
-  have h := @det_bitsUnifiedFull P hb0 160 40 30 30 17 10 33965736 hD hv (by decide) hnb hH hb hk ha hN
+  have h := @det_bitsUnifiedFull P hb0 160 40 30 30 17 10 33981680 hD hv (by decide) hnb hH hb hk ha hN
     (by omega) Unified.cert_h30_b30 Unified.cert_h30_b30_ok (by decide)
   rwa [hV] at h
 
-/-- The instances below 2^20 (2^10 of the 2^20 leaves of the top layer), 130,642 signatures. -/
+/-- The instances below 2^20 (2^10 of the 2^20 leaves of the top layer), 130,687 signatures. -/
 theorem kept20_bits (P : Params) (hb0 : 0 < keptHeight topLayer) (hD : digestBits = 160)
     (hv : numChains ≤ 40) (hnb : EncodingCode.neighborBound + 1 = 1561)
     (hH : totalHeight = 30) (hb : subtreeHeight = 20) (hk : forsTrees = 17) (ha : forsHeight = 10)
-    (hV : verifierHashCalls = 900) (hN : signatureLimit = 130642) :
+    (hV : verifierHashCalls = 900) (hN : signatureLimit = 130687) :
     SecurityBits P 159 902 := by
-  have h := @det_bitsUnified P hb0 160 40 30 20 17 10 130642 hD hv (by decide) hnb hH hb hk ha hN
+  have h := @det_bitsUnified P hb0 160 40 30 20 17 10 130687 hD hv (by decide) hnb hH hb hk ha hN
     (by omega) Unified.cert_h30_b20 Unified.cert_h30_b20_ok [] [H0.coverh_h30_b20_0] H0.covers_h30_b20_ok
   rwa [hV] at h
 

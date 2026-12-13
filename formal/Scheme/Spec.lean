@@ -58,8 +58,8 @@ def Profile.b : Profile → ℕ
 
 /-- Signing requests per key, including repeats and requests that return no signature. -/
 def Profile.limit : Profile → ℕ
-  | .standard => 130_642
-  | .automated => 33_965_736
+  | .standard => 130_687
+  | .automated => 33_981_680
 
 def TAG : Bytes := "leanSPHINCS".toUTF8.toList
 /-- The context of a message, 18 bytes: the parameter set. -/

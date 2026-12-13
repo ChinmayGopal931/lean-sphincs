@@ -45,7 +45,7 @@ PROFILES = [
 ]
 # The signing request limits proved in Lean at 159 bits, by profile (formal/Statements/Security.lean: the theorems
 # unforgeabilityStandardUsers and unforgeabilityAutomatedUsers); formal/StatementsCheck.lean, which scripts/check.py writes, states them to Lean.
-LIMITS = {STANDARD: 130_642, AUTOMATED: 33_965_736}
+LIMITS = {STANDARD: 130_687, AUTOMATED: 33_981_680}
 
 
 def reach(b):

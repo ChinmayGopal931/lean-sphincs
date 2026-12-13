@@ -731,6 +731,390 @@ theorem cellExpect_sum_marks (μ : ℝ≥0) (c : Cell) (hc : cellSum c ≤ 2 ^ s
       List.map_const', List.sum_replicate, nsmul_eq_mul, hlsm]
   rw [hs4, hs6, hs7, hs8, hs9, hssm]
 
+/-- Indexed product factorization for `avgListSmK`. -/
+theorem avgListSmK_prod_marks_idx (μ : ℝ≥0) (K : ℕ) (φ : Idx → Multiset (FTree → FLeaf) → ℝ≥0∞) :
+    ∀ (ls : List Idx), ls.Nodup → ∀ (d : Multiset View),
+      avgListSmK μ K (fun e => ∏ l ∈ ls.toFinset, φ l (marksAt l e)) ls d =
+        ∏ l ∈ ls.toFinset, ∑ n ∈ Finset.range K, pCondK μ K n * avgN (φ l) n (marksAt l d)
+  | [], _, _ => by simp [avgListSmK]
+  | l :: ls, hnd, d => by
+      obtain ⟨hnot, hnd'⟩ := List.nodup_cons.1 hnd
+      have hnotF : l ∉ ls.toFinset := by simpa using hnot
+      simp only [avgListSmK, List.toFinset_cons]
+      have hpt : ∀ (Xs : Multiset (FTree → FLeaf)),
+          avgListSmK μ K (fun e => ∏ j ∈ insert l ls.toFinset, φ j (marksAt j e)) ls (d + Xs.map (l, ·)) =
+          φ l (marksAt l d + Xs) * ∏ j ∈ ls.toFinset, ∑ n ∈ Finset.range K, pCondK μ K n * avgN (φ j) n (marksAt j d) := fun Xs => by
+        have hl_inv : ∀ (t : List Idx), l ∉ t → ∀ (g : Multiset View → ℝ≥0∞) (d0 : Multiset View),
+            avgListSmK μ K (fun e => φ l (marksAt l e) * g e) t d0 =
+              φ l (marksAt l d0) * avgListSmK μ K g t d0 := by
+          intro t
+          induction t with
+          | nil => intro _ _ _; rfl
+          | cons b t' iht =>
+              intro hnt g d0
+              have hne : b ≠ l := fun heq => hnt (heq ▸ List.mem_cons_self)
+              have hnt' : l ∉ t' := fun hm => hnt (List.mem_cons_of_mem b hm)
+              simp only [avgListSmK]
+              have hstep : ∀ n : ℕ,
+                  avgN (fun Ys => avgListSmK μ K (fun e => φ l (marksAt l e) * g e) t' (d0 + Ys.map (b, ·))) n 0 =
+                  φ l (marksAt l d0) * avgN (fun Ys => avgListSmK μ K g t' (d0 + Ys.map (b, ·))) n 0 := fun n => by
+                have hfun : (fun Ys : Multiset (FTree → FLeaf) =>
+                      avgListSmK μ K (fun e => φ l (marksAt l e) * g e) t' (d0 + Ys.map (b, ·))) =
+                    fun Ys => φ l (marksAt l d0) * avgListSmK μ K g t' (d0 + Ys.map (b, ·)) := funext fun Ys => by
+                  rw [iht hnt' g, marksAt_add_map_eq, ite_eq_right hne, add_zero]
+                rw [hfun, avgN_const_mul]
+              simp_rw [hstep]
+              rw [Finset.mul_sum]; refine Finset.sum_congr rfl fun _ _ => by ring
+        have hrew : (fun e : Multiset View => ∏ j ∈ insert l ls.toFinset, φ j (marksAt j e)) =
+            fun e => φ l (marksAt l e) * ∏ j ∈ ls.toFinset, φ j (marksAt j e) :=
+          funext fun e => Finset.prod_insert hnotF
+        rw [hrew, hl_inv ls hnot, marksAt_add_map_eq, ite_eq_left rfl, avgListSmK_prod_marks_idx μ K φ ls hnd']
+        congr 1
+        refine Finset.prod_congr rfl fun j hj => ?_
+        have hne : l ≠ j := fun heq => hnotF (heq ▸ hj)
+        rw [marksAt_add_map_eq, ite_eq_right hne, add_zero]
+      simp_rw [hpt]
+      have hmul : ∀ n : ℕ,
+          avgN (fun Xs => φ l (marksAt l d + Xs) *
+            ∏ j ∈ ls.toFinset, ∑ m ∈ Finset.range K, pCondK μ K m * avgN (φ j) m (marksAt j d)) n 0 =
+          avgN (φ l) n (marksAt l d) *
+            ∏ j ∈ ls.toFinset, ∑ m ∈ Finset.range K, pCondK μ K m * avgN (φ j) m (marksAt j d) := fun n => by
+        rw [show (fun Xs => φ l (marksAt l d + Xs) *
+              ∏ j ∈ ls.toFinset, ∑ m ∈ Finset.range K, pCondK μ K m * avgN (φ j) m (marksAt j d)) =
+            fun Xs => (∏ j ∈ ls.toFinset, ∑ m ∈ Finset.range K, pCondK μ K m * avgN (φ j) m (marksAt j d)) *
+              φ l (marksAt l d + Xs) from funext fun _ => mul_comm _ _,
+          avgN_const_mul, avgN_shift_add, add_zero, mul_comm]
+      simp_rw [hmul, ← mul_assoc, ← Finset.sum_mul, Finset.prod_insert hnotF]
+
+/-- Indexed product factorization for `avgListFixed`. -/
+theorem avgListFixed_prod_marks_idx (φ : Idx → Multiset (FTree → FLeaf) → ℝ≥0∞) :
+    ∀ (pairs : List (Idx × ℕ)) (rest : List Idx) (μ : ℝ≥0) (K : ℕ),
+      (pairs.map Prod.fst ++ rest).Nodup →
+      ∀ (d : Multiset View),
+        avgListFixed (fun e => avgListSmK μ K (fun e' =>
+            ∏ l ∈ (pairs.map Prod.fst ++ rest).toFinset, φ l (marksAt l e')) rest e) pairs d =
+          (∏ p ∈ pairs.toFinset, avgN (φ p.1) p.2 (marksAt p.1 d)) *
+            ∏ l ∈ rest.toFinset, ∑ n ∈ Finset.range K, pCondK μ K n * avgN (φ l) n (marksAt l d) := by
+  intro pairs
+  induction pairs with
+  | nil =>
+      intro rest μ K hnd d
+      simp only [List.map_nil, List.nil_append, List.toFinset_nil, Finset.prod_empty, one_mul, avgListFixed]
+      exact avgListSmK_prod_marks_idx μ K φ rest hnd d
+  | cons p pairs ih =>
+      intro rest μ K hnd d
+      rcases p with ⟨l, n⟩
+      simp only [List.map_cons, List.cons_append] at hnd ⊢
+      obtain ⟨hnot_all, hnd'⟩ := List.nodup_cons.1 hnd
+      have hnot_p : l ∉ pairs.map Prod.fst := fun h => hnot_all (List.mem_append_left rest h)
+      have hnot_r : l ∉ rest := fun h => hnot_all (List.mem_append_right _ h)
+      have hnotF : l ∉ (pairs.map Prod.fst ++ rest).toFinset := by simpa using hnot_all
+      have hp_not : (l, n) ∉ pairs.toFinset := fun hm =>
+        hnot_p (List.mem_map.2 ⟨(l, n), List.mem_toFinset.1 hm, rfl⟩)
+      simp only [avgListFixed]
+      have hl_sm : ∀ (g : Multiset View → ℝ≥0∞) (d0 : Multiset View),
+          avgListSmK μ K (fun e => φ l (marksAt l e) * g e) rest d0 =
+            φ l (marksAt l d0) * avgListSmK μ K g rest d0 := by
+        have hgen : ∀ (t : List Idx), l ∉ t → ∀ (g : Multiset View → ℝ≥0∞) (d0 : Multiset View),
+            avgListSmK μ K (fun e => φ l (marksAt l e) * g e) t d0 = φ l (marksAt l d0) * avgListSmK μ K g t d0 := by
+          intro t
+          induction t with
+          | nil => intro _ _ _; rfl
+          | cons b t' iht =>
+              intro hnt g d0
+              have hne : b ≠ l := fun heq => hnt (heq ▸ List.mem_cons_self)
+              have hnt' : l ∉ t' := fun hm => hnt (List.mem_cons_of_mem b hm)
+              simp only [avgListSmK]
+              have hst : ∀ m, avgN (fun Ys => avgListSmK μ K (fun e => φ l (marksAt l e) * g e) t' (d0 + Ys.map (b, ·))) m 0 =
+                  φ l (marksAt l d0) * avgN (fun Ys => avgListSmK μ K g t' (d0 + Ys.map (b, ·))) m 0 := fun m => by
+                have hf : (fun Ys : Multiset (FTree → FLeaf) =>
+                      avgListSmK μ K (fun e => φ l (marksAt l e) * g e) t' (d0 + Ys.map (b, ·))) =
+                    fun Ys => φ l (marksAt l d0) * avgListSmK μ K g t' (d0 + Ys.map (b, ·)) := funext fun Ys => by
+                  rw [iht hnt' g, marksAt_add_map_eq, ite_eq_right hne, add_zero]
+                rw [hf, avgN_const_mul]
+              simp_rw [hst]; rw [Finset.mul_sum]; refine Finset.sum_congr rfl fun _ _ => by ring
+        exact hgen rest hnot_r
+      have hl_fix : ∀ (ps : List (Idx × ℕ)), l ∉ ps.map Prod.fst → ∀ (g : Multiset View → ℝ≥0∞) (d0 : Multiset View),
+          avgListFixed (fun e => φ l (marksAt l e) * g e) ps d0 =
+            φ l (marksAt l d0) * avgListFixed g ps d0 := by
+        intro ps
+        induction ps with
+        | nil => intro _ _ _; rfl
+        | cons q ps' ihp =>
+            intro hnt g d0
+            rcases q with ⟨b, m⟩
+            have hne : b ≠ l := fun heq => hnt (heq ▸ List.mem_cons_self)
+            have hnt' : l ∉ ps'.map Prod.fst := fun hm => hnt (List.mem_cons_of_mem b hm)
+            simp only [avgListFixed]
+            have hf : (fun Ys : Multiset (FTree → FLeaf) =>
+                  avgListFixed (fun e => φ l (marksAt l e) * g e) ps' (d0 + Ys.map (b, ·))) =
+                fun Ys => φ l (marksAt l d0) * avgListFixed g ps' (d0 + Ys.map (b, ·)) := funext fun Ys => by
+              rw [ihp hnt' g, marksAt_add_map_eq, ite_eq_right hne, add_zero]
+            rw [hf, avgN_const_mul]
+      have hrew : (fun e : Multiset View => avgListSmK μ K (fun e' =>
+            ∏ j ∈ (l :: (pairs.map Prod.fst ++ rest)).toFinset, φ j (marksAt j e')) rest e) =
+          fun e => φ l (marksAt l e) * avgListSmK μ K (fun e' =>
+            ∏ j ∈ (pairs.map Prod.fst ++ rest).toFinset, φ j (marksAt j e')) rest e := funext fun e => by
+        have h1 : (fun e' : Multiset View => ∏ j ∈ (l :: (pairs.map Prod.fst ++ rest)).toFinset, φ j (marksAt j e')) =
+            fun e' => φ l (marksAt l e') * ∏ j ∈ (pairs.map Prod.fst ++ rest).toFinset, φ j (marksAt j e') :=
+          funext fun e' => by rw [List.toFinset_cons, Finset.prod_insert hnotF]
+        rw [h1, hl_sm]
+      rw [hrew]
+      have hpt : ∀ Xs : Multiset (FTree → FLeaf),
+          avgListFixed (fun e => φ l (marksAt l e) * avgListSmK μ K (fun e' =>
+              ∏ j ∈ (pairs.map Prod.fst ++ rest).toFinset, φ j (marksAt j e')) rest e) pairs (d + Xs.map (l, ·)) =
+          φ l (marksAt l d + Xs) * ((∏ q ∈ pairs.toFinset, avgN (φ q.1) q.2 (marksAt q.1 d)) *
+            ∏ j ∈ rest.toFinset, ∑ m ∈ Finset.range K, pCondK μ K m * avgN (φ j) m (marksAt j d)) := fun Xs => by
+        rw [hl_fix pairs hnot_p, marksAt_add_map_eq, ite_eq_left rfl, ih rest μ K hnd']
+        congr 1
+        congr 1
+        · refine Finset.prod_congr rfl fun q hq => ?_
+          have hne : l ≠ q.1 := fun heq => hnot_p (heq ▸ List.mem_map.2 ⟨q, List.mem_toFinset.1 hq, rfl⟩)
+          rw [marksAt_add_map_eq, ite_eq_right hne, add_zero]
+        · refine Finset.prod_congr rfl fun j hj => ?_
+          have hne : l ≠ j := fun heq => hnot_r (heq ▸ List.mem_toFinset.1 hj)
+          rw [marksAt_add_map_eq, ite_eq_right hne, add_zero]
+      simp_rw [hpt]
+      set R := (∏ q ∈ pairs.toFinset, avgN (φ q.1) q.2 (marksAt q.1 d)) *
+        ∏ j ∈ rest.toFinset, ∑ m ∈ Finset.range K, pCondK μ K m * avgN (φ j) m (marksAt j d)
+      rw [show (fun Xs => φ l (marksAt l d + Xs) * R) = fun Xs => R * φ l (marksAt l d + Xs) from
+        funext fun _ => mul_comm _ _, avgN_const_mul, avgN_shift_add, add_zero,
+        List.toFinset_cons, Finset.prod_insert hp_not]; ring
+
+/-- Indexed product factorization under `cellExpect μ c`. -/
+theorem cellExpect_prod_marks_idx (μ : ℝ≥0) (c : Cell) (hc : cellSum c ≤ 2 ^ subtreeHeight)
+    (φ : Idx → Multiset (FTree → FLeaf) → ℝ≥0∞) :
+    cellExpect μ c (fun d => ∏ l : Idx, φ l (marksAt l d)) =
+      (∏ p ∈ (cellFixedPairs c).toFinset, avgN (φ p.1) p.2 0) *
+      (∏ l ∈ (cellSmIdxs c).toFinset, smAvgK μ (smCut c) (φ l)) := by
+  have hsplit := cell_allIdx_split c hc
+  have hnd : ((cellFixedPairs c).map Prod.fst ++ cellSmIdxs c).Nodup := by
+    rw [hsplit]; exact allIdx_nodup
+  have huniv : ((cellFixedPairs c).map Prod.fst ++ cellSmIdxs c).toFinset = Finset.univ := by
+    rw [hsplit]; unfold allIdx; ext x; simp
+  unfold cellExpect
+  have hrew : (fun d : Multiset View => ∏ l : Idx, φ l (marksAt l d)) =
+      fun d => ∏ l ∈ ((cellFixedPairs c).map Prod.fst ++ cellSmIdxs c).toFinset, φ l (marksAt l d) := by
+    rw [huniv]
+  rw [hrew, avgListFixed_prod_marks_idx φ (cellFixedPairs c) (cellSmIdxs c) μ (smCut c) hnd 0]
+  simp only [marksAt_zero, smAvgK]
+
+/-- Distinct bins are independent under `cellExpect μ c`. -/
+theorem cellExpect_mul_ne (μ : ℝ≥0) (c : Cell) (hc : cellSum c ≤ 2 ^ subtreeHeight)
+    (f g : Multiset (FTree → FLeaf) → ℝ≥0∞) {l₁ l₂ : Idx} (hne : l₁ ≠ l₂) :
+    cellExpect μ c (fun d => f (marksAt l₁ d) * g (marksAt l₂ d)) =
+      cellExpect μ c (fun d => f (marksAt l₁ d)) * cellExpect μ c (fun d => g (marksAt l₂ d)) := by
+  have hKpos : 0 < smCut c := smCut_pos c
+  have havg1 : ∀ n, avgN (fun _ => (1 : ℝ≥0∞)) n 0 = 1 := fun n => avgN_const (U := FTree → FLeaf) 1 n 0
+  have hsm1 : smAvgK μ (smCut c) (fun _ => (1 : ℝ≥0∞)) = 1 := by
+    unfold smAvgK; simp_rw [havg1, mul_one]; exact sum_pCondK μ hKpos
+  let φ1 : Idx → Multiset (FTree → FLeaf) → ℝ≥0∞ := fun l Ms => if l = l₁ then f Ms else 1
+  let φ2 : Idx → Multiset (FTree → FLeaf) → ℝ≥0∞ := fun l Ms => if l = l₂ then g Ms else 1
+  let φ12 : Idx → Multiset (FTree → FLeaf) → ℝ≥0∞ := fun l Ms => if l = l₁ then f Ms else if l = l₂ then g Ms else 1
+  have hprod1 : (fun d => f (marksAt l₁ d)) = fun d => ∏ l : Idx, φ1 l (marksAt l d) := funext fun d => by
+    simp [φ1]
+  have hprod2 : (fun d => g (marksAt l₂ d)) = fun d => ∏ l : Idx, φ2 l (marksAt l d) := funext fun d => by
+    simp [φ2]
+  have hprod12 : (fun d => f (marksAt l₁ d) * g (marksAt l₂ d)) = fun d => ∏ l : Idx, φ12 l (marksAt l d) :=
+    funext fun d => by
+      rw [← Finset.mul_prod_erase Finset.univ _ (Finset.mem_univ l₁)]
+      have hl2_mem : l₂ ∈ Finset.univ.erase l₁ := Finset.mem_erase.2 ⟨hne.symm, Finset.mem_univ _⟩
+      rw [← Finset.mul_prod_erase (Finset.univ.erase l₁) _ hl2_mem]
+      have hrest : ∏ l ∈ (Finset.univ.erase l₁).erase l₂, φ12 l (marksAt l d) = 1 :=
+        Finset.prod_eq_one fun l hl => by
+          have h2 : l ≠ l₂ := (Finset.mem_erase.1 hl).1
+          have h1 : l ≠ l₁ := (Finset.mem_erase.1 (Finset.mem_erase.1 hl).2).1
+          simp [φ12, h1, h2]
+      simp [φ12, hne.symm, hrest]
+  rw [hprod12, hprod1, hprod2,
+    cellExpect_prod_marks_idx μ c hc φ12,
+    cellExpect_prod_marks_idx μ c hc φ1,
+    cellExpect_prod_marks_idx μ c hc φ2]
+  have hfix : ∏ p ∈ (cellFixedPairs c).toFinset, avgN (φ12 p.1) p.2 0 =
+      (∏ p ∈ (cellFixedPairs c).toFinset, avgN (φ1 p.1) p.2 0) *
+      (∏ p ∈ (cellFixedPairs c).toFinset, avgN (φ2 p.1) p.2 0) := by
+    rw [← Finset.prod_mul_distrib]
+    refine Finset.prod_congr rfl fun p _ => ?_
+    by_cases h1 : p.1 = l₁
+    · simp [φ12, φ1, φ2, h1, hne, havg1]
+    · by_cases h2 : p.1 = l₂
+      · simp [φ12, φ1, φ2, h1, h2, hne.symm, havg1]
+      · simp [φ12, φ1, φ2, h1, h2, havg1]
+  have hsm : ∏ l ∈ (cellSmIdxs c).toFinset, smAvgK μ (smCut c) (φ12 l) =
+      (∏ l ∈ (cellSmIdxs c).toFinset, smAvgK μ (smCut c) (φ1 l)) *
+      (∏ l ∈ (cellSmIdxs c).toFinset, smAvgK μ (smCut c) (φ2 l)) := by
+    rw [← Finset.prod_mul_distrib]
+    refine Finset.prod_congr rfl fun l _ => ?_
+    by_cases h1 : l = l₁
+    · simp [φ12, φ1, φ2, h1, hne, hsm1]
+    · by_cases h2 : l = l₂
+      · simp [φ12, φ1, φ2, h1, h2, hne.symm, hsm1]
+      · simp [φ12, φ1, φ2, h1, h2, hsm1]
+  rw [hfix, hsm]; ring
+
+/-- Exact second-moment / variance identity for independent per-index sums under `cellExpect μ c`:
+`E[(∑ X_l)^2] + ∑ E[X_l]^2 = E[∑ X_l^2] + (E[∑ X_l])^2`. -/
+theorem cellExpect_sum_sq_eq (μ : ℝ≥0) (c : Cell) (hc : cellSum c ≤ 2 ^ subtreeHeight)
+    (φ : Multiset (FTree → FLeaf) → ℝ≥0∞) :
+    cellExpect μ c (fun d => (∑ l : Idx, φ (marksAt l d)) ^ 2) +
+      ∑ l : Idx, cellExpect μ c (fun d => φ (marksAt l d)) ^ 2 =
+    cellExpect μ c (fun d => ∑ l : Idx, φ (marksAt l d) ^ 2) +
+      cellExpect μ c (fun d => ∑ l : Idx, φ (marksAt l d)) ^ 2 := by
+  have hsum_ce : ∀ (S : Finset Idx) (g : Idx → Multiset View → ℝ≥0∞),
+      cellExpect μ c (fun d => ∑ l ∈ S, g l d) = ∑ l ∈ S, cellExpect μ c (g l) := fun S g => by
+    induction S using Finset.induction_on with
+    | empty => simp only [Finset.sum_empty]; exact cellExpect_const μ c 0
+    | insert a s ha ih =>
+        have h1 : (fun d => ∑ l ∈ insert a s, g l d) = fun d => g a d + ∑ l ∈ s, g l d :=
+          funext fun d => Finset.sum_insert ha
+        rw [h1, cellExpect_add, ih, Finset.sum_insert ha]
+  have hsq_expand : ∀ (f : Idx → ℝ≥0∞),
+      (∑ l : Idx, f l) ^ 2 = (∑ l : Idx, f l ^ 2) + ∑ l₁ : Idx, ∑ l₂ ∈ Finset.univ.erase l₁, f l₁ * f l₂ := fun f => by
+    rw [sq, Finset.sum_mul]
+    simp_rw [Finset.mul_sum]
+    rw [← Finset.sum_add_distrib]
+    refine Finset.sum_congr rfl fun l₁ _ => ?_
+    rw [← Finset.add_sum_erase Finset.univ (fun l₂ => f l₁ * f l₂) (Finset.mem_univ l₁), sq]
+  have hce_sq : cellExpect μ c (fun d => (∑ l : Idx, φ (marksAt l d)) ^ 2) =
+      cellExpect μ c (fun d => ∑ l : Idx, φ (marksAt l d) ^ 2) +
+      ∑ l₁ : Idx, ∑ l₂ ∈ Finset.univ.erase l₁,
+        cellExpect μ c (fun d => φ (marksAt l₁ d)) * cellExpect μ c (fun d => φ (marksAt l₂ d)) := by
+    have h1 : (fun d => (∑ l : Idx, φ (marksAt l d)) ^ 2) =
+        fun d => (∑ l : Idx, φ (marksAt l d) ^ 2) +
+          ∑ l₁ : Idx, ∑ l₂ ∈ Finset.univ.erase l₁, φ (marksAt l₁ d) * φ (marksAt l₂ d) :=
+      funext fun d => hsq_expand (fun l => φ (marksAt l d))
+    rw [h1, cellExpect_add, hsum_ce Finset.univ (fun l₁ d => ∑ l₂ ∈ Finset.univ.erase l₁, φ (marksAt l₁ d) * φ (marksAt l₂ d))]
+    congr 1
+    refine Finset.sum_congr rfl fun l₁ _ => ?_
+    rw [hsum_ce (Finset.univ.erase l₁) (fun l₂ d => φ (marksAt l₁ d) * φ (marksAt l₂ d))]
+    refine Finset.sum_congr rfl fun l₂ hl₂ => ?_
+    exact cellExpect_mul_ne μ c hc φ φ (Finset.mem_erase.1 hl₂).1.symm
+  rw [hce_sq, hsum_ce Finset.univ (fun l d => φ (marksAt l d)), hsq_expand (fun l => cellExpect μ c (fun d => φ (marksAt l d)))]
+  ring
+
+/-- Sum of squared per-index means under `cellExpect μ c`. -/
+theorem cellExpect_sum_sq_means (μ : ℝ≥0) (c : Cell) (hc : cellSum c ≤ 2 ^ subtreeHeight)
+    (φ : Multiset (FTree → FLeaf) → ℝ≥0∞) :
+    ∑ l : Idx, cellExpect μ c (fun d => φ (marksAt l d)) ^ 2 =
+      (n4Of c : ℝ≥0∞) * avgN φ 4 0 ^ 2 + (c.2.1 : ℝ≥0∞) * avgN φ 5 0 ^ 2 +
+      (c.2.2.1 : ℝ≥0∞) * avgN φ 6 0 ^ 2 + (c.2.2.2.1 : ℝ≥0∞) * avgN φ 7 0 ^ 2 +
+      (c.2.2.2.2 : ℝ≥0∞) * avgN φ 8 0 ^ 2 +
+      ((2 ^ subtreeHeight - cellSum c : ℕ) : ℝ≥0∞) * smAvgK μ (smCut c) φ ^ 2 := by
+  have hsplit := cell_allIdx_split c hc
+  have hnd : ((cellFixedPairs c).map Prod.fst ++ cellSmIdxs c).Nodup := by
+    rw [hsplit]; exact allIdx_nodup
+  have hKpos : 0 < smCut c := smCut_pos c
+  have havg1 : ∀ n, avgN (fun _ => (1 : ℝ≥0∞)) n 0 = 1 := fun n => avgN_const (U := FTree → FLeaf) 1 n 0
+  have hsm1 : smAvgK μ (smCut c) (fun _ => (1 : ℝ≥0∞)) = 1 := by
+    unfold smAvgK; simp_rw [havg1, mul_one]; exact sum_pCondK μ hKpos
+  -- Evaluate `cellExpect μ c (fun d => φ (marksAt l0 d))` via `cellExpect_prod_marks_idx`
+  have hsingle : ∀ l0 : Idx,
+      cellExpect μ c (fun d => φ (marksAt l0 d)) =
+        (∏ p ∈ (cellFixedPairs c).toFinset, if p.1 = l0 then avgN φ p.2 0 else 1) *
+        (∏ l ∈ (cellSmIdxs c).toFinset, if l = l0 then smAvgK μ (smCut c) φ else 1) := fun l0 => by
+    let ψ : Idx → Multiset (FTree → FLeaf) → ℝ≥0∞ := fun l Ms => if l = l0 then φ Ms else 1
+    have hprod : (fun d => φ (marksAt l0 d)) = fun d => ∏ l : Idx, ψ l (marksAt l d) :=
+      funext fun d => by simp [ψ]
+    rw [hprod, cellExpect_prod_marks_idx μ c hc ψ]
+    congr 1
+    · refine Finset.prod_congr rfl fun p _ => by by_cases h : p.1 = l0 <;> simp [ψ, h, havg1]
+    · refine Finset.prod_congr rfl fun l _ => by by_cases h : l = l0 <;> simp [ψ, h, hsm1]
+  have hnd_fix := (List.nodup_append.1 hnd).1
+  have hnd_sm := (List.nodup_append.1 hnd).2.1
+  have hdisj := (List.nodup_append.1 hnd).2.2
+  have hpair_val : ∀ p ∈ (cellFixedPairs c).toFinset,
+      cellExpect μ c (fun d => φ (marksAt p.1 d)) = avgN φ p.2 0 := fun p hp => by
+    rw [hsingle p.1]
+    have hnot_sm : p.1 ∉ (cellSmIdxs c).toFinset := fun hsm =>
+      hdisj p.1 (List.mem_map.2 ⟨p, List.mem_toFinset.1 hp, rfl⟩) p.1 (List.mem_toFinset.1 hsm) rfl
+    have hsm_eq1 : ∏ l ∈ (cellSmIdxs c).toFinset, (if l = p.1 then smAvgK μ (smCut c) φ else 1) = 1 :=
+      Finset.prod_eq_one fun l hl => by
+        have hne : l ≠ p.1 := fun heq => hnot_sm (heq ▸ hl)
+        simp [hne]
+    have hfix_eq : ∏ q ∈ (cellFixedPairs c).toFinset, (if q.1 = p.1 then avgN φ q.2 0 else 1) = avgN φ p.2 0 := by
+      rw [← Finset.mul_prod_erase _ _ hp, ite_eq_left rfl]
+      have hrest : ∏ q ∈ (cellFixedPairs c).toFinset.erase p, (if q.1 = p.1 then avgN φ q.2 0 else 1) = 1 :=
+        Finset.prod_eq_one fun q hq => by
+          have hqne : q ≠ p := (Finset.mem_erase.1 hq).1
+          have hqmem : q ∈ cellFixedPairs c := List.mem_toFinset.1 (Finset.mem_erase.1 hq).2
+          have hpmem : p ∈ cellFixedPairs c := List.mem_toFinset.1 hp
+          have hfst_ne : q.1 ≠ p.1 := by
+            intro heq
+            have hnodup_all : (cellFixedPairs c).Nodup := List.Nodup.of_map Prod.fst hnd_fix
+            -- Use `List.Nodup.of_map` / index uniqueness on `map Prod.fst`
+            have hidx_eq : ∀ {L : List (Idx × ℕ)}, (L.map Prod.fst).Nodup →
+                ∀ {a b}, a ∈ L → b ∈ L → a.1 = b.1 → a = b := by
+              intro L
+              induction L with
+              | nil => intro _ _ _ h; simp at h
+              | cons x xs ihL =>
+                  intro hndL a b ha hb hab
+                  obtain ⟨hnotx, hndxs⟩ := List.nodup_cons.1 hndL
+                  rcases List.mem_cons.1 ha with rfl | ha' <;> rcases List.mem_cons.1 hb with rfl | hb'
+                  · rfl
+                  · exfalso; exact hnotx (hab ▸ List.mem_map.2 ⟨b, hb', rfl⟩)
+                  · exfalso; exact hnotx (hab.symm ▸ List.mem_map.2 ⟨a, ha', rfl⟩)
+                  · exact ihL hndxs ha' hb' hab
+            exact hqne (hidx_eq hnd_fix hqmem hpmem heq)
+          simp [hfst_ne]
+      rw [hrest, mul_one]
+    rw [hfix_eq, hsm_eq1, mul_one]
+  have hsm_val : ∀ l ∈ (cellSmIdxs c).toFinset,
+      cellExpect μ c (fun d => φ (marksAt l d)) = smAvgK μ (smCut c) φ := fun l hl => by
+    rw [hsingle l]
+    have hnot_fix : l ∉ (cellFixedPairs c).map Prod.fst := fun hf =>
+      hdisj l hf l (List.mem_toFinset.1 hl) rfl
+    have hfix_eq1 : ∏ q ∈ (cellFixedPairs c).toFinset, (if q.1 = l then avgN φ q.2 0 else 1) = 1 :=
+      Finset.prod_eq_one fun q hq => by
+        have hne : q.1 ≠ l := fun heq => hnot_fix (heq ▸ List.mem_map.2 ⟨q, List.mem_toFinset.1 hq, rfl⟩)
+        simp [hne]
+    have hsm_eq : ∏ j ∈ (cellSmIdxs c).toFinset, (if j = l then smAvgK μ (smCut c) φ else 1) = smAvgK μ (smCut c) φ := by
+      rw [Finset.prod_ite_eq', ite_eq_left hl]
+    rw [hfix_eq1, hsm_eq, one_mul]
+  -- Split `Finset.univ` into `((cellFixedPairs c).map Prod.fst).toFinset ∪ (cellSmIdxs c).toFinset`
+  have huniv : Finset.univ = ((cellFixedPairs c).map Prod.fst).toFinset ∪ (cellSmIdxs c).toFinset := by
+    ext x; simp only [Finset.mem_univ, Finset.mem_union, List.mem_toFinset, true_iff]
+    rw [← List.mem_append, hsplit]; unfold allIdx; exact Finset.mem_toList.2 (Finset.mem_univ x)
+  have hdisjF : Disjoint ((cellFixedPairs c).map Prod.fst).toFinset (cellSmIdxs c).toFinset := by
+    rw [Finset.disjoint_left]
+    intro x hx1 hx2
+    exact hdisj x (List.mem_toFinset.1 hx1) x (List.mem_toFinset.1 hx2) rfl
+  rw [huniv, Finset.sum_union hdisjF]
+  have hsum_sm : ∑ l ∈ (cellSmIdxs c).toFinset, cellExpect μ c (fun d => φ (marksAt l d)) ^ 2 =
+      ((2 ^ subtreeHeight - cellSum c : ℕ) : ℝ≥0∞) * smAvgK μ (smCut c) φ ^ 2 := by
+    rw [Finset.sum_congr rfl fun l hl => by rw [hsm_val l hl],
+      Finset.sum_const, nsmul_eq_mul, List.toFinset_card_of_nodup hnd_sm]
+    unfold cellSmIdxs cellSum; simp [allIdx_length]
+  have hsum_fix : ∑ l ∈ ((cellFixedPairs c).map Prod.fst).toFinset, cellExpect μ c (fun d => φ (marksAt l d)) ^ 2 =
+      (n4Of c : ℝ≥0∞) * avgN φ 4 0 ^ 2 + (c.2.1 : ℝ≥0∞) * avgN φ 5 0 ^ 2 +
+      (c.2.2.1 : ℝ≥0∞) * avgN φ 6 0 ^ 2 + (c.2.2.2.1 : ℝ≥0∞) * avgN φ 7 0 ^ 2 +
+      (c.2.2.2.2 : ℝ≥0∞) * avgN φ 8 0 ^ 2 := by
+    have htoF : ∑ l ∈ ((cellFixedPairs c).map Prod.fst).toFinset, cellExpect μ c (fun d => φ (marksAt l d)) ^ 2 =
+        (((cellFixedPairs c).map Prod.fst).map fun l => cellExpect μ c (fun d => φ (marksAt l d)) ^ 2).sum := by
+      change ((((cellFixedPairs c).map Prod.fst).toFinset.val).map fun l => cellExpect μ c (fun d => φ (marksAt l d)) ^ 2).sum = _
+      rw [List.toFinset_val, List.dedup_eq_self.2 hnd_fix]
+      rfl
+    rw [htoF, List.map_map]
+    have hmap_eq : ((cellFixedPairs c).map ((fun l => cellExpect μ c (fun d => φ (marksAt l d)) ^ 2) ∘ Prod.fst)) =
+        (cellFixedPairs c).map (fun p => avgN φ p.2 0 ^ 2) := by
+      apply List.map_congr_left
+      intro p hp
+      simp only [Function.comp_def]
+      rw [hpair_val p (List.mem_toFinset.2 hp)]
+    rw [hmap_eq]
+    unfold cellFixedPairs
+    have hlen_a := allIdx_length
+    unfold cellSum at hc
+    simp only [List.map_append, List.sum_append, List.map_map, Function.comp_def,
+      List.map_const', List.sum_replicate, nsmul_eq_mul, List.length_take, List.length_drop, hlen_a]
+    have hm4 : min (n4Of c) (2 ^ subtreeHeight) = n4Of c := by omega
+    have hm5 : min c.2.1 (2 ^ subtreeHeight - n4Of c) = c.2.1 := by omega
+    have hm6 : min c.2.2.1 (2 ^ subtreeHeight - (n4Of c + c.2.1)) = c.2.2.1 := by omega
+    have hm7 : min c.2.2.2.1 (2 ^ subtreeHeight - (n4Of c + c.2.1 + c.2.2.1)) = c.2.2.2.1 := by omega
+    have hm8 : min c.2.2.2.2 (2 ^ subtreeHeight - (n4Of c + c.2.1 + c.2.2.1 + c.2.2.2.1)) = c.2.2.2.2 := by omega
+    rw [hm4, hm5, hm6, hm7, hm8]
+  rw [hsum_fix, hsum_sm]
+
 /-- Jensen's inequality for `t ↦ 1 - (1 - t)^x` under any finite weighted average with weights summing to 1! -/
 theorem one_sub_pow_jensen {β : Type} (s : Finset β) (w a : β → ℝ≥0∞)
     (hw : ∑ i ∈ s, w i = 1) (ha : ∀ i ∈ s, a i ≤ 1) (x : ℕ) :
@@ -4738,6 +5122,364 @@ theorem fresh_ge6_excFn_le (hb1 : 1 ≤ subtreeHeight) {x : ℕ} (hx : (x : ℝ)
       _ = budget 0 x * binW pM S k := mul_comm _ _
   · -- Second `k ≥ 8` bound: `excFn x d ≤ x * price d`
     rw [Finset.mul_sum]
+    refine Finset.sum_le_sum fun k _ => ?_
+    have hexc_le_xp : ∀ d, (if 6 ≤ (marksAt l0 d).card then excFn x d else 0) ≤ (x : ℝ≥0∞) * price d := fun d => by
+      split_ifs
+      · exact excFn_le_x_mul_price x d
+      · exact bot_le
+    have hshift : ∀ n e, fresh U0 (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) n (Multiset.replicate k l0 + e) =
+        fresh U0 (fun e' => avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0) (Multiset.replicate k l0 + e')) n e := by
+      intro n; induction n with
+      | zero => intro _; rfl
+      | succ n ih => intro e; simp only [fresh]; congr 1; funext u; rw [add_assoc, ih]
+    have hprice_le : ∀ n e, l0 ∉ e →
+        fresh U0 (fun e' => avgMs price (Multiset.replicate k l0 + e')) n e ≤
+          avgN (fun Xs => H0.κE * H0.yM Xs) k 0 +
+            fresh U0 (avgMs (fun d => ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d))) n e := by
+      have hpoint : ∀ e', l0 ∉ e' →
+          avgMs price (Multiset.replicate k l0 + e') ≤
+            avgN (fun Xs => H0.κE * H0.yM Xs) k 0 +
+              avgMs (fun d => ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d)) e' := fun e' hne' => by
+        rw [avgMs_replicate_add]
+        have hinner : ∀ Xs, avgMs (fun d => price (d + Xs.map (l0, ·))) e' ≤
+            H0.κE * H0.yM Xs + avgMs (fun d => ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d)) e' := fun Xs => by
+          have hc0 : e'.count l0 = 0 := Multiset.count_eq_zero.2 hne'
+          have heq_f : avgMs (fun d => price (d + Xs.map (l0, ·))) e' =
+              avgMs (fun d => if (marksAt l0 d).card = 0 then price (d + Xs.map (l0, ·)) else 0) e' :=
+            avgMs_congr_card l0 e' _ _ fun d hd => by rw [hd, hc0, ite_eq_left rfl]
+          have hconst : ∀ (a : ℝ≥0∞), avgMs (fun _ => a) e' = a := fun a => by
+            induction e' using Quot.inductionOn with
+            | _ L =>
+              change avgL (fun _ => a) L 0 = a
+              have hgen : ∀ (A : List Idx) (d : Multiset View), avgL (fun _ => a) A d = a := by
+                intro A; induction A with
+                | nil => intro _; rfl
+                | cons _ A ihA => intro d; simp only [avgL, ihA, freshAvg_const']
+              exact hgen L 0
+          rw [heq_f, ← hconst (H0.κE * H0.yM Xs), ← avgMs_add_fn]
+          refine avgMs_mono_fn (fun d => ?_) e'
+          split_ifs with hd
+          · have hd0 : marksAt l0 d = 0 := Multiset.card_eq_zero.1 hd
+            rw [price_add_single_idx l0 Xs d hd0, H0.price_decomp, ← Finset.add_sum_erase Finset.univ _ (Finset.mem_univ l0)]
+            have hy0 : H0.yM (marksAt l0 d) = 0 := by
+              rw [hd0]; unfold H0.yM
+              refine Finset.prod_eq_zero (Finset.mem_univ ⟨0, Params.forsTrees_pos⟩) ?_
+              simp [H0.φF, H0.CoverF, freshAvg]
+            rw [hy0, mul_zero, zero_add]; exact le_rfl
+          · exact bot_le
+        refine (avgN_mono hinner k 0).trans (le_of_eq ?_)
+        rw [avgN_add, avgN_const]
+      intro n; induction n with
+      | zero => intro e hne; exact hpoint e hne
+      | succ n ihn =>
+          intro e hne; simp only [fresh]
+          calc freshAvg U0 (fun u => fresh U0 (fun e' => avgMs price (Multiset.replicate k l0 + e')) n (e + {u}))
+              ≤ freshAvg U0 (fun u => avgN (fun Xs => H0.κE * H0.yM Xs) k 0 +
+                  fresh U0 (avgMs (fun d => ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d))) n (e + {u})) :=
+                freshAvg_mono U0 fun u hu => ihn (e + {u}) (by simp [hne, (Finset.mem_erase.1 hu).1.symm])
+            _ = _ := by rw [freshAvg_add, freshAvg_const U0 hU0_ne]
+    have hfresh_le : fresh U0 (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) (S - k) (Multiset.replicate k l0) ≤
+        (x : ℝ≥0∞) * (avgN (fun Xs => H0.κE * H0.yM Xs) k 0 +
+          fresh U0 (avgMs (fun d => ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d))) (S - k) 0) := by
+      conv_lhs => rw [show Multiset.replicate k l0 = Multiset.replicate k l0 + 0 from (add_zero _).symm, hshift]
+      calc fresh U0 (fun e' => avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0) (Multiset.replicate k l0 + e')) (S - k) 0
+          ≤ fresh U0 (fun e' => avgMs (fun d => (x : ℝ≥0∞) * price d) (Multiset.replicate k l0 + e')) (S - k) 0 :=
+            fresh_mono_fn U0 (fun e' => avgMs_mono_fn hexc_le_xp _) (S - k) 0
+        _ = (x : ℝ≥0∞) * fresh U0 (fun e' => avgMs price (Multiset.replicate k l0 + e')) (S - k) 0 := by
+            rw [← fresh_const_mul]
+            refine congrArg (fun F => fresh U0 F (S - k) 0) (funext fun e' => ?_)
+            induction e' using Quot.inductionOn with
+            | _ L =>
+              change avgMs (fun d => (x : ℝ≥0∞) * price d) (Multiset.replicate k l0 + (L : Multiset Idx)) =
+                (x : ℝ≥0∞) * avgMs price (Multiset.replicate k l0 + (L : Multiset Idx))
+              have hcoe : Multiset.replicate k l0 + (L : Multiset Idx) = ((List.replicate k l0 ++ L : List Idx) : Multiset Idx) := by
+                rw [← Multiset.coe_replicate, Multiset.coe_add]
+              rw [hcoe, avgMs_coe]; simp_rw [avgMs_coe]
+              have hgen : ∀ (A : List Idx) (d : Multiset View),
+                  avgL (fun d' => (x : ℝ≥0∞) * price d') A d = (x : ℝ≥0∞) * avgL price A d := by
+                intro A; induction A with
+                | nil => intro _; rfl
+                | cons a A ihA => intro d; simp only [avgL, ihA, freshAvg_mul]
+              exact hgen _ 0
+        _ ≤ _ := mul_le_mul_right (hprice_le (S - k) 0 (by simp)) _
+    calc binW pM S k * fresh U0 (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) (S - k) (Multiset.replicate k l0)
+        ≤ binW pM S k * ((x : ℝ≥0∞) * (avgN (fun Xs => H0.κE * H0.yM Xs) k 0 +
+            fresh U0 (avgMs (fun d => ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d))) (S - k) 0)) :=
+          mul_le_mul_right hfresh_le _
+      _ = (x : ℝ≥0∞) * (binW pM S k * (avgN (fun Xs => H0.κE * H0.yM Xs) k 0 +
+            fresh U0 (avgMs (fun d => ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d))) (S - k) 0)) := by ring
+
+/-- Tighter `fresh_ge6_excFn_le` keeping `avgN` outside `1 - (1 - ...)^x` (eliminating Jensen's gap
+on `Y_6` and `Y_7` and subtracting `b_star` on `k = 7` as well). -/
+theorem fresh_ge6_excFn_le_exact (hb1 : 1 ≤ subtreeHeight) {x : ℕ} (hx : (x : ℝ) < spaceReal)
+    {b_star : ℝ≥0∞} (hb_lt1 : b_star < 1) (hB_le : budget 0 x ≤ (1 - b_star) ^ x)
+    (S : ℕ) (hS8 : 8 ≤ S)
+    {meanRest : ℝ≥0∞}
+    (hrest6 : fresh (Finset.univ.erase (⟨0, Nat.two_pow_pos _⟩ : Idx))
+        (avgMs (fun d => ∑ l ∈ Finset.univ.erase (⟨0, Nat.two_pow_pos _⟩ : Idx), H0.κE * H0.yM (marksAt l d)))
+        (S - 6) 0 ≤ meanRest)
+    (hrest7 : fresh (Finset.univ.erase (⟨0, Nat.two_pow_pos _⟩ : Idx))
+        (avgMs (fun d => ∑ l ∈ Finset.univ.erase (⟨0, Nat.two_pow_pos _⟩ : Idx), H0.κE * H0.yM (marksAt l d)))
+        (S - 7) 0 ≤ meanRest) :
+    let pM := ENNReal.ofReal (1 / ((2 ^ subtreeHeight : ℕ) : ℝ))
+    let fK (k : ℕ) := avgN (fun Xs =>
+      1 - (1 - min 1 (((H0.κE * H0.yM Xs - b_star) + meanRest) / (1 - b_star))) ^ x) k 0
+    fresh Finset.univ (avgMs (fun d => ∑ l : Idx, if 6 ≤ (marksAt l d).card then excFn x d else 0)) S 0 ≤
+      (2 ^ subtreeHeight : ℝ≥0∞) *
+        (budget 0 x * (binW pM S 6 * fK 6 + binW pM S 7 * fK 7) +
+         min (budget 0 x * ∑ k ∈ (Finset.range (S + 1)).filter (8 ≤ ·), binW pM S k)
+           ((x : ℝ≥0∞) * ∑ k ∈ (Finset.range (S + 1)).filter (8 ≤ ·),
+             binW pM S k * (avgN (fun Xs => H0.κE * H0.yM Xs) k 0 +
+               fresh (Finset.univ.erase (⟨0, Nat.two_pow_pos _⟩ : Idx))
+                 (avgMs (fun d => ∑ l ∈ Finset.univ.erase (⟨0, Nat.two_pow_pos _⟩ : Idx), H0.κE * H0.yM (marksAt l d)))
+                 (S - k) 0))) := by
+  intro pM fK
+  set l0 : Idx := ⟨0, Nat.two_pow_pos _⟩ with hl0
+  set U0 : Finset Idx := Finset.univ.erase l0 with hU0
+  have hU0_ne : U0.Nonempty := by
+    have hcard : 2 ≤ (Finset.univ : Finset Idx).card := by
+      rw [Finset.card_univ, Fintype.card_fin]
+      exact Nat.le_trans (by norm_num : 2 ≤ 2 ^ 1) (Nat.pow_le_pow_right (by norm_num) hb1)
+    have hcard0 : 1 ≤ U0.card := by
+      rw [hU0, Finset.card_erase_of_mem (Finset.mem_univ l0)]; omega
+    exact Finset.card_pos.1 (by omega)
+  have hcard_eq : (U0.card : ℝ) + 1 = ((2 ^ subtreeHeight : ℕ) : ℝ) := by
+    rw [hU0, Finset.card_erase_of_mem (Finset.mem_univ l0), Finset.card_univ, Fintype.card_fin]
+    have hpos : 1 ≤ 2 ^ subtreeHeight := Nat.one_le_two_pow
+    exact_mod_cast Nat.sub_add_cancel hpos
+  -- Swap `fresh U0` and `avgN`
+  have hfresh_avgN : ∀ (n m : ℕ) (F : Multiset (FTree → FLeaf) → Multiset Idx → ℝ≥0∞)
+      (X : Multiset (FTree → FLeaf)) (e : Multiset Idx),
+      fresh U0 (fun e' => avgN (fun Xs => F Xs e') m X) n e =
+        avgN (fun Xs => fresh U0 (F Xs) n e) m X := by
+    intro n; induction n with
+    | zero => intro _ _ _ _; rfl
+    | succ n ihn =>
+        intro m F X e
+        simp only [fresh]
+        have hswap : ∀ (k : ℕ) (Y : Multiset (FTree → FLeaf)) (G : Idx → Multiset (FTree → FLeaf) → ℝ≥0∞),
+            freshAvg U0 (fun u => avgN (G u) k Y) = avgN (fun Xs => freshAvg U0 (fun u => G u Xs)) k Y := by
+          intro k; induction k with
+          | zero => intro _ _; rfl
+          | succ k ihk =>
+              intro Y G; simp only [avgN]
+              have hinner : ∀ u, freshAvg (Finset.univ : Finset (FTree → FLeaf)) (fun v => avgN (G u) k (Y + {v})) =
+                  freshAvg (Finset.univ : Finset (FTree → FLeaf)) (fun v => avgN (G u) k (Y + {v})) := fun _ => rfl
+              unfold freshAvg
+              simp_rw [Finset.mul_sum]
+              rw [Finset.sum_comm]
+              refine Finset.sum_congr rfl fun v _ => ?_
+              rw [← Finset.mul_sum, ← Finset.mul_sum, mul_left_comm]
+              congr 1
+              have h1 := ihk (Y + {v}) G
+              unfold freshAvg at h1
+              simpa only [Finset.mul_sum] using h1
+        rw [← hswap m X (fun u Xs => fresh U0 (F Xs) n (e + {u}))]
+        congr 1; funext u; exact ihn m F X (e + {u})
+  -- Step 1 & 2: identical to `fresh_ge6_excFn_le`
+  have hsum_eq : (fun e : Multiset Idx =>
+        avgMs (fun d => ∑ l : Idx, if 6 ≤ (marksAt l d).card then excFn x d else 0) e) =
+      fun e => ∑ l : Idx, avgMs (fun d => if 6 ≤ (marksAt l d).card then excFn x d else 0) e :=
+    funext fun e => avgMs_finset_sum Finset.univ _ e
+  change fresh Finset.univ (fun e => avgMs (fun d => ∑ l : Idx, if 6 ≤ (marksAt l d).card then excFn x d else 0) e) S 0 ≤ _
+  rw [hsum_eq, fresh_finset_sum Finset.univ Finset.univ_nonempty]
+  have hequiv : ∀ (σ : Equiv.Perm Idx) (l : Idx) (d : Multiset View),
+      (if 6 ≤ (marksAt (σ l) (d.map fun v => (σ v.1, v.2))).card then excFn x (d.map fun v => (σ v.1, v.2)) else 0) =
+        if 6 ≤ (marksAt l d).card then excFn x d else 0 := fun σ l d => by
+    rw [marksAt_map_perm, Equiv.symm_apply_apply, excFn_indexSymm x σ d]
+  have hall_eq : ∀ l ∈ (Finset.univ : Finset Idx),
+      fresh Finset.univ (avgMs (fun d => if 6 ≤ (marksAt l d).card then excFn x d else 0)) S 0 =
+        fresh Finset.univ (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) S 0 := fun l _ =>
+    fresh_univ_avgMs_equiv (f := fun l d => if 6 ≤ (marksAt l d).card then excFn x d else 0) hequiv l l0 S
+  rw [Finset.sum_congr rfl hall_eq, Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul,
+    Nat.cast_pow, Nat.cast_ofNat]
+  have hins : insert l0 U0 = Finset.univ := Finset.insert_erase (Finset.mem_univ l0)
+  conv_lhs => arg 2; rw [← hins]
+  rw [fresh_insert_eq_bin l0 U0 (Finset.notMem_erase l0 Finset.univ) hU0_ne _ S 0, hcard_eq]
+  simp_rw [zero_add]
+  refine mul_le_mul_right ?_ _
+  have hk_zero : ∀ k < 6,
+      fresh U0 (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) (S - k) (Multiset.replicate k l0) = 0 := by
+    intro k hk
+    have hgen : ∀ n e, l0 ∉ e →
+        fresh U0 (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) n (Multiset.replicate k l0 + e) = 0 := by
+      intro n; induction n with
+      | zero =>
+          intro e hne; simp only [fresh]
+          have hc : (Multiset.replicate k l0 + e).count l0 = k := by
+            rw [Multiset.count_add, Multiset.count_replicate_self, Multiset.count_eq_zero.2 hne, add_zero]
+          rw [avgMs_congr_card l0 _ _ (fun _ => 0) (fun d hd => by rw [hd, hc]; exact ite_eq_right (by omega))]
+          exact avgMs_le_const (fun _ => le_rfl) _ |>.antisymm bot_le
+      | succ n ih =>
+          intro e hne; simp only [fresh]
+          have hstep : ∀ u ∈ U0, fresh U0 (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) n
+              (Multiset.replicate k l0 + e + {u}) = 0 := fun u hu => by
+            rw [add_assoc]
+            exact ih (e + {u}) (by simp [hne, (Finset.mem_erase.1 hu).1.symm])
+          unfold freshAvg
+          rw [Finset.sum_congr rfl hstep, Finset.sum_const_zero, mul_zero]
+    simpa [add_zero] using hgen (S - k) 0 (by simp)
+  -- Per-`k` inner bound keeping `avgN` outside `1 - (1 - ...)^x`
+  have hinner_exact : ∀ (k : ℕ),
+      fresh U0 (avgMs (fun d => ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d))) (S - k) 0 ≤ meanRest →
+      fresh U0 (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) (S - k) (Multiset.replicate k l0) ≤
+        budget 0 x * fK k := by
+    intro k hrestk
+    set ψ : Multiset View → ℝ≥0∞ := fun d => min 1 ((price d - b_star) / (1 - b_star)) with hψ
+    have hψ_le1 : ∀ d, ψ d ≤ 1 := fun d => min_le_left _ _
+    have hpt_d : ∀ d, (if 6 ≤ (marksAt l0 d).card then excFn x d else 0) ≤
+        budget 0 x * (1 - (1 - ψ d) ^ x) := fun d => by
+      split_ifs
+      · refine (excFn_le_budget_hinge hx hb_lt1 hB_le d).trans (mul_le_mul_right ?_ _)
+        by_cases hle1 : (price d - b_star) / (1 - b_star) ≤ 1
+        · rw [hψ]; dsimp only; rw [min_eq_right hle1]
+        · have hge1 := le_of_not_ge hle1
+          rw [hψ]; dsimp only; rw [min_eq_left hge1, tsub_eq_zero_of_le hge1, tsub_self]
+      · exact bot_le
+    have hshift : ∀ n e, fresh U0 (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) n (Multiset.replicate k l0 + e) =
+        fresh U0 (fun e' => avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0) (Multiset.replicate k l0 + e')) n e := by
+      intro n; induction n with
+      | zero => intro _; rfl
+      | succ n ih => intro e; simp only [fresh]; congr 1; funext u; rw [add_assoc, ih]
+    -- Bound for each fixed `Xs`
+    have hψ_xs_le : ∀ (Xs : Multiset (FTree → FLeaf)) (n : ℕ) (e : Multiset Idx), l0 ∉ e →
+        fresh U0 (fun e' => avgMs (fun d => ψ (d + Xs.map (l0, ·))) e') n e ≤
+          ((H0.κE * H0.yM Xs - b_star) +
+            fresh U0 (avgMs (fun d => ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d))) n e) / (1 - b_star) := by
+      intro Xs
+      have hpt_e : ∀ e', l0 ∉ e' →
+          avgMs (fun d => ψ (d + Xs.map (l0, ·))) e' ≤
+            ((H0.κE * H0.yM Xs - b_star) + avgMs (fun d => ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d)) e') / (1 - b_star) := fun e' hne' => by
+        rw [ENNReal.add_div]
+        have hcmul : ∀ (a : ℝ≥0∞) (g : Multiset View → ℝ≥0∞),
+            avgMs (fun d => a + g d / (1 - b_star)) e' = a + avgMs g e' / (1 - b_star) := fun a g => by
+          rw [avgMs_add_fn]; congr 1
+          · induction e' using Quot.inductionOn with
+            | _ L =>
+              change avgL (fun _ => a) L 0 = a
+              have hgen : ∀ (A : List Idx) (d : Multiset View), avgL (fun _ => a) A d = a := by
+                intro A; induction A with
+                | nil => intro _; rfl
+                | cons _ A ihA => intro d; simp only [avgL, ihA, freshAvg_const']
+              exact hgen L 0
+          · simp only [div_eq_mul_inv]
+            induction e' using Quot.inductionOn with
+            | _ L =>
+              change avgL (fun d => g d * (1 - b_star)⁻¹) L 0 = avgL g L 0 * (1 - b_star)⁻¹
+              have hgen : ∀ (A : List Idx) (d : Multiset View), avgL (fun d' => g d' * (1 - b_star)⁻¹) A d = avgL g A d * (1 - b_star)⁻¹ := by
+                intro A; induction A with
+                | nil => intro _; rfl
+                | cons _ A ihA =>
+                    intro d; simp only [avgL, ihA]
+                    rw [show (fun m => avgL g A (d + _) * (1 - b_star)⁻¹) = fun m => (1 - b_star)⁻¹ * avgL g A (d + _) from funext fun _ => mul_comm _ _,
+                      freshAvg_mul, mul_comm]
+              exact hgen L 0
+        rw [← hcmul]
+        have hc0 : e'.count l0 = 0 := Multiset.count_eq_zero.2 hne'
+        rw [avgMs_congr_card l0 e' _ (fun d => if (marksAt l0 d).card = 0 then ψ (d + Xs.map (l0, ·)) else 0)
+          (fun d hd => by rw [hd, hc0, ite_eq_left rfl])]
+        refine avgMs_mono_fn (fun d => ?_) e'
+        split_ifs with hd
+        · rw [← ENNReal.add_div]
+          have hd0 : marksAt l0 d = 0 := Multiset.card_eq_zero.1 hd
+          refine (min_le_right _ _).trans (ENNReal.div_le_div_right ?_ _)
+          rw [price_add_single_idx l0 Xs d hd0, H0.price_decomp, ← Finset.add_sum_erase Finset.univ _ (Finset.mem_univ l0)]
+          have hy0 : H0.yM (marksAt l0 d) = 0 := by
+            rw [hd0]; unfold H0.yM
+            refine Finset.prod_eq_zero (Finset.mem_univ ⟨0, Params.forsTrees_pos⟩) ?_
+            simp [H0.φF, H0.CoverF, freshAvg]
+          rw [hy0, mul_zero, zero_add]
+          exact tsub_le_iff_right.2 (by
+            calc H0.κE * H0.yM Xs + ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d)
+                ≤ ((H0.κE * H0.yM Xs - b_star) + b_star) + ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d) :=
+                  add_le_add le_tsub_add le_rfl
+              _ = _ := by ring)
+        · exact bot_le
+      intro n; induction n with
+      | zero => intro e hne; exact hpt_e e hne
+      | succ n ihn =>
+          intro e hne; simp only [fresh]
+          calc freshAvg U0 (fun u => fresh U0 (fun e' => avgMs (fun d => ψ (d + Xs.map (l0, ·))) e') n (e + {u}))
+              ≤ freshAvg U0 (fun u => ((H0.κE * H0.yM Xs - b_star) +
+                  fresh U0 (avgMs (fun d => ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d))) n (e + {u})) / (1 - b_star)) :=
+                freshAvg_mono U0 fun u hu => ihn (e + {u}) (by simp [hne, (Finset.mem_erase.1 hu).1.symm])
+            _ = _ := by
+                simp only [div_eq_mul_inv]
+                rw [show (fun u => ((H0.κE * H0.yM Xs - b_star) +
+                      fresh U0 (avgMs (fun d => ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d))) n (e + {u})) * (1 - b_star)⁻¹) =
+                    fun u => (1 - b_star)⁻¹ * ((H0.κE * H0.yM Xs - b_star) +
+                      fresh U0 (avgMs (fun d => ∑ l ∈ U0, H0.κE * H0.yM (marksAt l d))) n (e + {u})) from funext fun _ => mul_comm _ _,
+                  freshAvg_mul, freshAvg_add, freshAvg_const U0 hU0_ne, mul_comm]
+    conv_lhs => rw [show Multiset.replicate k l0 = Multiset.replicate k l0 + 0 from (add_zero _).symm, hshift]
+    calc fresh U0 (fun e' => avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0) (Multiset.replicate k l0 + e')) (S - k) 0
+        ≤ fresh U0 (fun e' => avgMs (fun d => budget 0 x * (1 - (1 - ψ d) ^ x)) (Multiset.replicate k l0 + e')) (S - k) 0 :=
+          fresh_mono_fn U0 (fun e' => avgMs_mono_fn hpt_d _) (S - k) 0
+      _ = budget 0 x * fresh U0 (fun e' => avgMs (fun d => 1 - (1 - ψ d) ^ x) (Multiset.replicate k l0 + e')) (S - k) 0 := by
+          rw [← fresh_const_mul]
+          refine congrArg (fun F => fresh U0 F (S - k) 0) (funext fun e' => ?_)
+          induction e' using Quot.inductionOn with
+          | _ L =>
+            change avgMs (fun d => budget 0 x * (1 - (1 - ψ d) ^ x)) (Multiset.replicate k l0 + (L : Multiset Idx)) =
+              budget 0 x * avgMs (fun d => 1 - (1 - ψ d) ^ x) (Multiset.replicate k l0 + (L : Multiset Idx))
+            have hcoe : Multiset.replicate k l0 + (L : Multiset Idx) = ((List.replicate k l0 ++ L : List Idx) : Multiset Idx) := by
+              rw [← Multiset.coe_replicate, Multiset.coe_add]
+            rw [hcoe, avgMs_coe]; simp_rw [avgMs_coe]
+            have hgen : ∀ (A : List Idx) (d : Multiset View),
+                avgL (fun d' => budget 0 x * (1 - (1 - ψ d') ^ x)) A d = budget 0 x * avgL (fun d' => 1 - (1 - ψ d') ^ x) A d := by
+              intro A; induction A with
+              | nil => intro _; rfl
+              | cons a A ihA => intro d; simp only [avgL, ihA, freshAvg_mul]
+            exact hgen _ 0
+      _ = budget 0 x * avgN (fun Xs => fresh U0 (fun e' => avgMs (fun d => 1 - (1 - ψ (d + Xs.map (l0, ·))) ^ x) e') (S - k) 0) k 0 := by
+          congr 1
+          have hrep : (fun e' => avgMs (fun d => 1 - (1 - ψ d) ^ x) (Multiset.replicate k l0 + e')) =
+              fun e' => avgN (fun Xs => avgMs (fun d => 1 - (1 - ψ (d + Xs.map (l0, ·))) ^ x) e') k 0 :=
+            funext fun e' => avgMs_replicate_add _ l0 k e'
+          rw [hrep, hfresh_avgN]
+      _ ≤ budget 0 x * fK k := by
+          refine mul_le_mul_right (avgN_mono (fun Xs => ?_) k 0) _
+          have hstep1 : fresh U0 (fun e' => avgMs (fun d => 1 - (1 - ψ (d + Xs.map (l0, ·))) ^ x) e') (S - k) 0 ≤
+              1 - (1 - fresh U0 (fun e' => avgMs (fun d => ψ (d + Xs.map (l0, ·))) e') (S - k) 0) ^ x :=
+            (fresh_mono_fn U0 (fun e' => avgMs_jensen_one_sub_pow x (fun d => hψ_le1 _) e') (S - k) 0).trans
+              (fresh_jensen_one_sub_pow U0 hU0_ne x (fun e' => avgMs_le_const (fun d => hψ_le1 _) e') (S - k) 0)
+          refine hstep1.trans (tsub_le_tsub_left (pow_le_pow_left' (tsub_le_tsub_left ?_ 1) x) 1)
+          refine le_min (fresh_le_const U0 hU0_ne (fun e' => avgMs_le_const (fun d => hψ_le1 _) e') (S - k) 0) ?_
+          exact (hψ_xs_le Xs (S - k) 0 (by simp)).trans (ENNReal.div_le_div_right (add_le_add le_rfl hrestk) _)
+  -- Split `Finset.range (S + 1)` into `< 8` and `≥ 8` (identical tail to `fresh_ge6_excFn_le`)
+  have hsplit8 : ∑ k ∈ Finset.range (S + 1),
+        binW pM S k * fresh U0 (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) (S - k) (Multiset.replicate k l0) =
+      (∑ k ∈ (Finset.range (S + 1)).filter (· < 8),
+        binW pM S k * fresh U0 (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) (S - k) (Multiset.replicate k l0)) +
+      (∑ k ∈ (Finset.range (S + 1)).filter (8 ≤ ·),
+        binW pM S k * fresh U0 (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) (S - k) (Multiset.replicate k l0)) := by
+    rw [← Finset.sum_filter_add_sum_filter_not (Finset.range (S + 1)) (· < 8)]
+    congr 1; refine Finset.sum_congr ?_ fun _ _ => rfl
+    ext k; simp [not_lt]
+  rw [hsplit8]
+  refine add_le_add ?_ (le_min ?_ ?_)
+  · have hlt8 : (Finset.range (S + 1)).filter (· < 8) = Finset.range 8 := by
+      ext k; simp only [Finset.mem_filter, Finset.mem_range]; omega
+    rw [hlt8]
+    simp only [Finset.sum_range_succ, Finset.range_zero, Finset.sum_empty, zero_add]
+    rw [hk_zero 0 (by norm_num), hk_zero 1 (by norm_num), hk_zero 2 (by norm_num),
+      hk_zero 3 (by norm_num), hk_zero 4 (by norm_num), hk_zero 5 (by norm_num)]
+    simp only [mul_zero, zero_add]
+    calc binW pM S 6 * fresh U0 (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) (S - 6) (Multiset.replicate 6 l0) +
+          binW pM S 7 * fresh U0 (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) (S - 7) (Multiset.replicate 7 l0)
+        ≤ binW pM S 6 * (budget 0 x * fK 6) + binW pM S 7 * (budget 0 x * fK 7) :=
+          add_le_add (mul_le_mul_right (hinner_exact 6 hrest6) _) (mul_le_mul_right (hinner_exact 7 hrest7) _)
+      _ = budget 0 x * (binW pM S 6 * fK 6 + binW pM S 7 * fK 7) := by ring
+  · rw [Finset.mul_sum]
+    refine Finset.sum_le_sum fun k _ => ?_
+    have hexc_le_B : ∀ d, (if 6 ≤ (marksAt l0 d).card then excFn x d else 0) ≤ budget 0 x := fun d => by
+      split_ifs
+      · exact (excFn_le_budget_hinge hx hb_lt1 hB_le d).trans (mul_le_of_le_one_right' tsub_le_self)
+      · exact bot_le
+    calc binW pM S k * fresh U0 (avgMs (fun d => if 6 ≤ (marksAt l0 d).card then excFn x d else 0)) (S - k) (Multiset.replicate k l0)
+        ≤ binW pM S k * budget 0 x :=
+          mul_le_mul_right (fresh_le_const U0 hU0_ne (avgMs_le_const hexc_le_B) _ _) _
+      _ = budget 0 x * binW pM S k := mul_comm _ _
+  · rw [Finset.mul_sum]
     refine Finset.sum_le_sum fun k _ => ?_
     have hexc_le_xp : ∀ d, (if 6 ≤ (marksAt l0 d).card then excFn x d else 0) ≤ (x : ℝ≥0∞) * price d := fun d => by
       split_ifs
