@@ -188,8 +188,9 @@ sequential one, which covers the classical adversaries of the classical game). I
 
 * `Quantum/Statement.lean` defines the proposition `QuantumStronglyUnforgeableRpm P shape`; no
   file proves it for any pruning profile `P` or any constants `shape`. There is no quantum
-  counterpart of `hardwareWallet_rpm` and `bots_rpm` of `Statements/Security.lean` yet, and
-  nothing in `AxiomsCheck.lean` or `StatementsCheck.lean` refers to the quantum statement.
+  counterpart of `unforgeabilityStandardUsers` and `unforgeabilityAutomatedUsers` of
+  `Statements/Security.lean` yet, and nothing in `AxiomsCheck.lean` or `StatementsCheck.lean`
+  refers to the quantum statement.
 * The theorems of this directory are about the games and the model: the embedding of adversaries
   (`Quantum/Embedding.lean`, `Quantum/ClassicalAdversary.lean`), the fidelity of a round
   (`Quantum/ParallelGame.lean`) and the agreement of the quantum oracle with the lazily sampled
