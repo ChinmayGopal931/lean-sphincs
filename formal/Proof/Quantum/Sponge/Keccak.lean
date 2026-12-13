@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Sponge/Keccak.lean.
-   Copyright (c) 2026 leanEthereum. MIT, see ../LICENSE-MIT. -/
-
 public import Proof.Quantum.Sponge.PermTail
 public import Proof.Quantum.Sponge.Bound
 public import Mathlib.Data.Nat.Choose.Bounds

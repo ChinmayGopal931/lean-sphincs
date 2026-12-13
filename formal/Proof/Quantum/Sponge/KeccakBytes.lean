@@ -1,8 +1,5 @@
 module
 
-/- Bit and lane transport adapted from leanEthereum/leanVM 0042b0f7, Quantum/Xmss/Keccak.lean.
-   Copyright (c) 2026 leanEthereum. MIT, see ../LICENSE-MIT. -/
-
 public import Model.Quantum.Encoding
 public import Proof.Quantum.Sponge.Addressed
 public import Proof.Spec.LiftSpec

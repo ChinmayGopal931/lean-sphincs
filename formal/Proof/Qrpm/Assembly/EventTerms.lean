@@ -1,9 +1,5 @@
 module
 
-/- The linearization in the price follows leanEthereum/leanVM 0042b0f7,
-   Quantum/Sphincs/Assembly/{EventRef,EventSide}.lean. Copyright (c) 2026 leanEthereum. MIT, see
-   ../../Quantum/LICENSE-MIT. -/
-
 public import Proof.Qrpm.Assembly.EventFresh
 public import Proof.Quantum.Read.Sqrt
 public import Proof.Quantum.Stopped.Costs
@@ -14,10 +10,10 @@ public import Proof.Quantum.Sponge.Assembly.Collision
 /-!
 # The fresh and verifier terms of the QRPM event, linear in the price
 
-Gate 0's event stage is `event = (fresh + verifier + √(classical + linear))² + errors`. Below `2^68`
-database entries (with the hardwired cells), every fresh density of the QRPM event is at most
-`freshK + price d` (`qrpmRate_le_freshK`), `freshK = 2^-144 + 2 · 2^-302` (the fixed 144-bit target
-and both capacity ports at `PermGood π 18`, donor `EventRef.capRate_le_keccak` at a 144-bit target).
+The event bound is `event = (fresh + verifier + √(classical + linear))² + errors`. With fewer than
+`2^68` database entries including the hardwired cells, every fresh density is at most
+`freshK + price d` (`qrpmRate_le_freshK`). Here `freshK = 2^-144 + 2 · 2^-302` accounts for the
+fixed 144-bit target and both capacity ports under `PermGood π 18`.
 
 * **Adversary calls** (`sum_sqrt_six_qrpmRate_le`): the `q` sponge calls of the hardwired event bound
   (`ε n = qrpmRate (Nh + (n + K + 1)) d` from `freshBound_slice_qrpmBad`) cost at most

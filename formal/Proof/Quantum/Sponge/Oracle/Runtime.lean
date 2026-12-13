@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Sponge/Oracle/Runtime.lean.
-   Copyright (c) 2026 leanEthereum. MIT, see ../../LICENSE-MIT. -/
-
 public import Proof.Quantum.Sponge.Spec
 public import Proof.Quantum.Sponge.Database
 public import VCVio.Quantum.VC.Compressed

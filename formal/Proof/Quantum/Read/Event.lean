@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Xmss/Assembly/{Masses,ProgView}.lean
-   (generic parts). Copyright (c) 2026 leanEthereum. MIT, see ../LICENSE-MIT. -/
-
 public import Proof.Quantum.Read.Sqrt
 
 @[expose] public section

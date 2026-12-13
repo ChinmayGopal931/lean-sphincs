@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Sponge/Oracle/Hardwired/Runtime.lean.
-   Copyright (c) 2026 leanEthereum. MIT, see ../../../LICENSE-MIT. -/
-
 public import Proof.Quantum.Sponge.Oracle.Event
 public import Proof.Quantum.Sponge.Oracle.Hardwired.Mixed
 

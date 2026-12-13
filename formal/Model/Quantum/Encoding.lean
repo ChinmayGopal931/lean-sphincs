@@ -1,8 +1,5 @@
 module
 
-/- Bit correspondence adapted from leanEthereum/leanVM 0042b0f7, Quantum/Xmss/Keccak.lean.
-   Copyright (c) 2026 leanEthereum. MIT, see ../../Proof/Quantum/LICENSE-MIT. -/
-
 public import Model.Quantum.Xor
 
 @[expose] public section

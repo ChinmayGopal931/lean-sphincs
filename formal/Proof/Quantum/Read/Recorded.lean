@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Xmss/Assembly/EndReads.lean (reads recorded).
-   Copyright (c) 2026 leanEthereum. MIT, see ../LICENSE-MIT. -/
-
 public import Proof.Quantum.Read.NoBot
 public import Proof.Quantum.Sponge.Oracle.Hardwired.Reads
 

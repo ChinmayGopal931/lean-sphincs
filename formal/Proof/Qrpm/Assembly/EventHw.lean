@@ -1,9 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Xmss/Events.lean, Quantum/Sphincs/CovBad.lean
-   and Quantum/Sphincs/Events.lean. Copyright (c) 2026 leanEthereum. MIT, see
-   ../../Quantum/LICENSE-MIT. -/
-
 public import Proof.Quantum.Sponge.Target
 public import Proof.Quantum.Sponge.Oracle.Hardwired
 public import Proof.Quantum.Hybrid.Empty

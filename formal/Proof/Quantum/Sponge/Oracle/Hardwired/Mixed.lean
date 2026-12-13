@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Sponge/Oracle/Hardwired/Mixed.lean.
-   Copyright (c) 2026 leanEthereum. MIT, see ../../../LICENSE-MIT. -/
-
 public import VCVio.Quantum.Comp.Potential
 public import VCVio.Quantum.Comp.GradedRuntime
 public import VCVio.Quantum.Oracle.Emulated

@@ -1,10 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7,
-   Quantum/Xmss/Assembly/{EventSqrt,CostRun,ProgView,GameR}.lean and
-   Quantum/Xmss/Hybrid/Mismatch.lean (generic parts).
-   Copyright (c) 2026 leanEthereum. MIT, see ../LICENSE-MIT. -/
-
 public import Proof.Quantum.Read.Refined
 public import Proof.Quantum.Read.Weights
 public import VCVio.Quantum.Comp.HybridMeasure

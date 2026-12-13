@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Xmss/Assembly/Template.lean.
-   Copyright (c) 2026 leanEthereum. MIT, see ../../LICENSE-MIT. -/
-
 public import Proof.Quantum.Hybrid.ViewBy
 
 @[expose] public section

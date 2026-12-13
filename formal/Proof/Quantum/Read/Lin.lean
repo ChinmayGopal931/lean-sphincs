@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Xmss/Assembly/CostLift.lean (generic part).
-   Copyright (c) 2026 leanEthereum. MIT, see ../LICENSE-MIT. -/
-
 public import VCVio.Quantum.Comp.Potential
 public import VCVio.Quantum.Oracle.Emulated
 

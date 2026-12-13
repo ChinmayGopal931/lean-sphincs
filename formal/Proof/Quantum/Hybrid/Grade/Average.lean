@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Xmss/Hybrid/Seed.lean.
-   Copyright (c) 2026 leanEthereum. MIT, see ../../LICENSE-MIT. -/
-
 public import Mathlib.Analysis.MeanInequalities
 public import Mathlib.Analysis.MeanInequalitiesPow
 
@@ -41,8 +38,7 @@ theorem uavg_const_mul (c : ℝ≥0∞) (f : Θ → ℝ≥0∞) : uavg (fun θ �
   simp only [uavg, ← Finset.mul_sum]
   ring
 
-/-- **A pad does not change averages** of quantities that ignore it (donor
-`Xmss/Assembly/Reparam.lean`). -/
+/-- Adding a uniform pad leaves the average of a function that ignores it unchanged. -/
 theorem uavg_pad {A P : Type*} [Fintype A] [Fintype P] [Nonempty P] (f : A → ℝ≥0∞) :
     uavg (fun t : A × P ↦ f t.1) = uavg f := by
   have hP : (Fintype.card P : ℝ≥0∞) ≠ 0 := Nat.cast_ne_zero.mpr Fintype.card_ne_zero

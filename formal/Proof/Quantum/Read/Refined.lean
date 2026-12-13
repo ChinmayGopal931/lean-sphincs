@@ -1,9 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7,
-   Quantum/Xmss/Assembly/{CostRefined,EncPorts,EventSqrt}.lean (generic parts).
-   Copyright (c) 2026 leanEthereum. MIT, see ../LICENSE-MIT. -/
-
 public import Proof.Quantum.Sponge.Oracle.Hardwired.ReadCost
 public import Proof.Quantum.Read.Lin
 

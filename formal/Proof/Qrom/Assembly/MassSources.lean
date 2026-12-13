@@ -1,9 +1,5 @@
 module
 
-/- The invariant form of the hidden-mass view lemma adapted from leanEthereum/leanVM 0042b0f7,
-   Quantum/Xmss/Assembly/Masses.lean and Quantum/Qrom/Xmss/Hybrid.lean.
-   Copyright (c) 2026 leanEthereum. MIT, see ../../Quantum/LICENSE-MIT. -/
-
 public import Proof.Qrom.Assembly.Mass
 public import Proof.Quantum.Hybrid.Mismatch
 

@@ -1,9 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/SufCma/Classical.lean and
-   VCVio's `EmulatedOracle.branch_run₂_callBasis`.
-   Copyright (c) 2026 leanEthereum. MIT, see ../LICENSE-MIT. -/
-
 public import Model.Quantum.Game
 public import Model.RandomPermutationModel
 public import Proof.Quantum.Embedding.ClassicalOn

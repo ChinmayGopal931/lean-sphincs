@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Xmss/Hybrid/Graded.lean.
-   Copyright (c) 2026 leanEthereum. MIT, see ../LICENSE-MIT. -/
-
 public import Proof.Quantum.Hybrid.Grade.RecordPorts
 public import Proof.Quantum.Hybrid.Grade.Average
 public import Proof.Quantum.Sponge.Oracle.Hardwired.Mixed
@@ -13,9 +10,8 @@ public import Proof.Quantum.Sponge.Oracle.Hardwired.Mixed
 # The square-root hybrid graded by the sponge calls
 
 The committed hybrids (Kraus, RecordPorts) bound `√P₁ - √P₂` by `∑ⱼ √(4 μⱼ)` over every call
-index `j`. With many classical challenger calls (about `2^67` in the donor) that sum is vacuous
-even when each mass is tiny. This file grades the hybrid by the sponge calls and sums the classical
-calls under one square root.
+index `j`. With many classical challenger calls, that sum can be vacuous even when each mass is
+tiny. Grading the hybrid by sponge calls lets us sum the classical masses under one square root.
 
 * **Weights of one kind of call** (`kindWeight R I cls w x ρ n`): the weight `w` of the input of the
   `n`-th call of a port with `cls i = false`, counting those calls only, summed over the paths

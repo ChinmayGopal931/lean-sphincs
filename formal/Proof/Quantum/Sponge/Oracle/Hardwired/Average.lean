@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Sponge/Oracle/Hardwired/Average.lean.
-   Copyright (c) 2026 leanEthereum. MIT, see ../../../LICENSE-MIT. -/
-
 public import Proof.Quantum.Sponge.Oracle.Hardwired.Event
 
 @[expose] public section

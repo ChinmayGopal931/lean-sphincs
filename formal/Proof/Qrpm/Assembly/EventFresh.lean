@@ -20,8 +20,8 @@ two target events (`qrpmBad`):
   target has `2^944` rates (`card_truncate144_fiber`), the fraction `u = 2^-144`.
 * **Coverage** (`HwTargetBad π (covOut d) (covTgt covTail) N`): a digest tail (`covTail W m t`)
   whose output rate lands and whose kept view is covered by the disclosed kept views `d`
-  (`covOut d x`: `Landed (rateView x).1 ∧ CoverAll (rateKept x) d`, the **full** digest view, not the
-  donor's half view). The covered rates are exactly the fraction `price d` of all rates
+  (`covOut d x`: `Landed (rateView x).1 ∧ CoverAll (rateKept x) d`). Using the full digest view,
+  the covered rates account for exactly the fraction `price d` of all rates
   (`covCount_div_eq_price`, from Fibers' `freshRateFraction_eq_price`, which already includes
   landing): no `2^16` factor and no second `1/256`.
 

@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Decomposition.lean.
-   Copyright (c) 2026 leanEthereum. MIT, see LICENSE-MIT. -/
-
 public import Model.Quantum.Model
 
 @[expose] public section

@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Sponge/Assembly/Prep.lean.
-   Copyright (c) 2026 leanEthereum. MIT, see ../../LICENSE-MIT. -/
-
 public import Proof.Quantum.Sponge.Hash
 public import Proof.Quantum.Sponge.Bound
 public import Proof.Quantum.Sponge.PermTail

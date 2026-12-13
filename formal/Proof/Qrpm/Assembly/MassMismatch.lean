@@ -1,9 +1,5 @@
 module
 
-/- `avg_le_of_injOn_coords` adapted from leanEthereum/leanVM 0042b0f7,
-   Quantum/Sphincs/Assembly/ChgRevBound.lean. Copyright (c) 2026 leanEthereum. MIT, see
-   ../../Quantum/LICENSE-MIT. -/
-
 public import Proof.Qrpm.Assembly.MassHybrid
 
 @[expose] public section
@@ -22,7 +18,7 @@ avoiding it).
   averaged first-meeting mass at most `c`, the table mass is at most `6q (κ₀ + c)`: the mismatch
   enters the **same** per-call weight, under the one square root of `hybTermS`.
 * `avg_le_of_injOn_coords`: an average over a good set through an injection into
-  `P × (V × K)` (donor `ChgRevBound`), and `uavg_mask_revW_le` (**the first-meeting estimate**):
+  `P × (V × K)`, and `uavg_mask_revW_le` (**the first-meeting estimate**):
   when the charged sets are indexed by a coordinate `k` the run ignores, every candidate lies in
   at most `ε |K|` of them and every path records at most `R` candidates, the masked first-meeting
   mass is at most `R ε`.

@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Xmss/Assembly/Masses.lean (generic parts).
-   Copyright (c) 2026 leanEthereum. MIT, see ../../Quantum/LICENSE-MIT. -/
-
 public import Proof.Quantum.Hybrid.GradedMasked
 public import Proof.Quantum.Read.Event
 

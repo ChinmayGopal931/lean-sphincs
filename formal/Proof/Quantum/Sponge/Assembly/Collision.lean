@@ -1,8 +1,5 @@
 module
 
-/- Adapted from leanEthereum/leanVM 0042b0f7, Quantum/Sponge/Assembly/Collision.lean.
-   Copyright (c) 2026 leanEthereum. MIT, see ../../LICENSE-MIT. -/
-
 public import Proof.Quantum.Sponge.Simulate
 public import Proof.Quantum.Sponge.Reads.Log
 public import Proof.Quantum.Sponge.Oracle
