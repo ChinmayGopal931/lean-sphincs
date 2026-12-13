@@ -2,7 +2,7 @@ module
 
 public import Proof.Spec.Decode
 public import Proof.Scheme.Layout
-public import Model.Quantum.Game
+public import Model.Quantum.SufCma
 
 @[expose] public section
 

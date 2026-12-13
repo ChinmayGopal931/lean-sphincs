@@ -1,6 +1,6 @@
 module
 
-public import Model.Quantum.Game
+public import Model.Quantum.SufCma
 
 @[expose] public section
 
@@ -8,7 +8,7 @@ public import Model.Quantum.Game
 # Counting and stopping programs
 
 Two charges `c` and `d` on the commands of programs over instruments, such as the direct calls and
-the signing requests of `Model/Quantum/Game.lean`. `countFrom` records along every path the
+the signing requests of `Model/Quantum/SufCma.lean`. `countFrom` records along every path the
 totals of both charges at its leaf; `stopFrom c d q s` runs a program until the first command whose
 charge would exceed the remaining budget `q` of `c` or `s` of `d`, and fails there with no mass
 (`abort`), keeping every branch whose totals fit.

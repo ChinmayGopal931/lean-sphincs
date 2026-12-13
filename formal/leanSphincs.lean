@@ -3,9 +3,9 @@ module
 public import Model.Correctness
 public import Model.Costs
 public import Model.Quantum.Encoding
-public import Model.Quantum.Game
 public import Model.Quantum.Model
 public import Model.Quantum.Permutation
+public import Model.Quantum.SufCma
 public import Model.Quantum.Xor
 public import Model.RandomPermutationModel
 public import Model.SeedRecovery

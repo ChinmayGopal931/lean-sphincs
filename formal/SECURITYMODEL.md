@@ -116,7 +116,7 @@ the random permutation model with measured queries (RPM). Each has a theorem for
 
 ### The game
 
-`Model/Quantum/Game.lean` defines the game. A world is sampled once, uniformly (`uniform`, `sampledWin`): the
+`Model/Quantum/SufCma.lean` defines the game. A world is sampled once, uniformly (`uniform`, `sampledWin`): the
 primitive and the 32-byte seed of the key. Key generation, the signer, the verifier of the forgery and the
 adversary all use this one primitive. The adversary (`Adversary`) gets the public key and runs a quantum program
 with arbitrary finite workspace, local unitaries and measurements, and two kinds of calls (`Port`):

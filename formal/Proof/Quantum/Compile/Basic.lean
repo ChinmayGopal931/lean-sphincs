@@ -1,6 +1,6 @@
 module
 
-public import Model.Quantum.Game
+public import Model.Quantum.SufCma
 public import VCVio.Quantum.Comp.Lift
 public import VCVio.Quantum.Comp.TotalQueryBound
 public import PolyFun.IPFunctor.Free.Bound.Substitution

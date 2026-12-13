@@ -1,6 +1,6 @@
 module
 
-public import Model.Quantum.Game
+public import Model.Quantum.SufCma
 public import Proof.Transfer.QueryCost
 public import VCVio.OracleComp.QueryTracking.LoggingOracle.Core
 public import VCVio.EvalDist.ProbabilityBounds

@@ -1,6 +1,6 @@
 module
 
-public import Model.Quantum.Game
+public import Model.Quantum.SufCma
 public import Model.RandomPermutationModel
 public import Proof.Quantum.Embedding.ClassicalOn
 

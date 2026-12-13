@@ -1,6 +1,6 @@
 module
 
-public import Model.Quantum.Game
+public import Model.Quantum.SufCma
 public import QuantumFoundations.SubInstrument.Relabel
 public import VCVio.Quantum.Comp.TotalQueryBound
 

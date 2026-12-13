@@ -1211,7 +1211,7 @@ fun {S} [Fintype S] [DecidableEq S] [AddCommGroup S] {L} {W} {A} [MeasurableSpac
 #guard_msgs (whitespace := lax) in
 #print Quantum.qrpmEvalDist
 
-/-! The game: a signing port next to the direct ports, its runtime and its winning mass (`Model/Quantum/Game.lean`). -/
+/-! The game: a signing port next to the direct ports, its runtime and its winning mass (`Model/Quantum/SufCma.lean`). -/
 
 /--
 info: @[reducible] def leanSphincs.QuantumGame.Seed : Type :=

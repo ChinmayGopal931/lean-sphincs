@@ -1,6 +1,6 @@
 module
 
-public import Model.Quantum.Game
+public import Model.Quantum.SufCma
 public import Proof.Transfer.CountingModes
 public import Proof.Transfer.OneUser
 public import Proof.Spec.VerifyAccept

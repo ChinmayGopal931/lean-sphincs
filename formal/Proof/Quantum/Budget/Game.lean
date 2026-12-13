@@ -7,7 +7,7 @@ public import Proof.Quantum.Budget.Stop
 /-!
 # Stopping the quantum SUF-CMA adversary
 
-`stop q s a` runs the adversary `a` of `Model/Quantum/Game.lean` until its first command that would
+`stop q s a` runs the adversary `a` of `Model/Quantum/SufCma.lean` until its first command that would
 be its `q + 1`-st direct call or its `s + 1`-st signing request, and fails there with no mass. The
 test is on the classical port of a command; no query input is measured, and the adversary need not
 be lossless.
