@@ -31,14 +31,16 @@ facts below were read off the Lean sources; §4 is a proposal, nothing in it is 
 | users | `StronglyUnforgeable scheme maxUsers bounds mode securityBits`: every number of users from 1 to `maxUsers`; the signing oracle takes a user; `signTarget` counts the requests for the user of the forgery | one user |
 | resources | the work of a run is counted by kind (`direct`, `keygen`, `signer`, `verifier`, `sign`, `signTarget`); a counting mode sums some kinds into one `q`, a list `bounds` caps others | separate budgets: `queries`, `attacker_depth` (and the width `attacker_parallelism`), `num_signatures ≤ signatureLimit` |
 | budget semantics | inside the event: `Pr[win ∧ work in mode ≤ q ∧ each listed bound holds]` (`Model/SufCma.lean`, `advantage`) | worst case on every path of the quantum program (`CallsAtMost`, `DepthAtMost`, `SigningRequestsAtMost`) |
-| bound | linear: `q · 2^-securityBits`; 143 bits for one user, `143 - k` for `2^k` users (mode with key generation and signer charged), 126 to 139 bits in the sign mode for `2^10` to `2^40` users | `((C_grover √(q · depth) + C_encoding √q + C_floor) / 2^72 + C_capacity · q^(7/4) / 2^163)²` with explicit constants; `2^72` is `2^(λ/2)` with `λ = 144` written in |
+| bound | linear: `q · 2^-securityBits`; 143 bits for one user; for up to `2^k` users (`k` a parameter of the theorem), `143 - k` bits by guessing the user (mode with key generation and signer charged), and by a direct multi-user proof 138/134/130/126 bits (standard) and 139/136/133/130 bits (automated) at `2^10`/`2^20`/`2^30`/`2^40` users in the sign mode | `((C_grover √(q · depth) + C_encoding √q + C_floor) / 2^72 + C_capacity · q^(7/4) / 2^163)²` with explicit constants; `2^72` is `2^(λ/2)` with `λ = 144` written in |
 | the verifier's calls | charged in the single-user headline (mode `{direct, verifier}`); the slack `829` of `Rpm.standardUsers` is the verification's cost | not charged; the verifier's reads enter the proof as an additive term |
 | signing limit | a listed bound on `signTarget`, inside the event | a hypothesis `num_signatures ≤ signatureLimit`, a budget on every path, and `log.length ≤ limit` in the winning condition |
 | adversary's randomness | a coin oracle, free | prepared inside the quantum program |
 
 **Only on `main`:**
 
-* multi-user security in two counting modes (`multiUserUnforgeability*`);
+* multi-user security in two forms (`multiUserUnforgeability*`): the generic guessing reduction
+  (`Proof/Transfer/Users.lean`, a loss of `k` bits for `2^k` users) and a direct multi-user proof
+  (`Proof/MultiUser/`, a loss of 5 to 17 bits for `2^10` to `2^40` users), see §4, item 6;
 * seed-recovery resistance (`Statements/SeedRecovery.lean`, `Model/SeedRecovery.lean`:
   `SeedRecoveryResistant (Spec.scheme p) {direct, signer, verifier} 236`);
 * the honest parties' costs (`Statements/Costs.lean`: key generation, verification, and signing
@@ -98,11 +100,38 @@ Ordered roughly from cheap to expensive.
 5. **The parameter `λ` instead of `2^72`.** Write the quantum bound with `2^(4 · hashBytes)` (or a
    named `λ`), as the classical theorems already depend on the hash length only through their
    numbers. This is also the first step of the move to `λ = 160` (`OPEN-DECISIONS.md` §4).
-6. **Multi-user quantum security.** `main` reduces many users to one (`stronglyUnforgeable_users`)
-   at a loss of `k` bits for `2^k` users, charging key generation and the signer. If that
-   reduction only adds classical honest computations around a single-user adversary, it should
-   carry over to quantum adversaries with the same loss; with the bound-generic notion of item 2
-   it would be one lemma. Not checked.
+6. **Multi-user quantum security, in the tight form.** `main` has two multi-user results, and
+   only the second is worth matching.
+   * *The guessing reduction* (`stronglyUnforgeable_users`, `Proof/Transfer/Users.lean`): guess
+     the user of the forgery, plant the one-key challenge there, and simulate the other users.
+     It loses a factor of the number of users, `k` bits for `2^k` users (`k` is the theorem's
+     parameter, `maxUsers = 2^k`), and needs a counting mode that charges key generation and the
+     signer, since the simulated users' calls become the reduction's own. It is the trivial
+     bound; a quantum version would carry over easily (the simulation is classical) and is not
+     worth much.
+   * *The direct proof* (`Proof/MultiUser/`, the `…SignMode` theorems): a multi-user proof in the
+     two-hash random-oracle model, transferred to the permutation. Its bound for `N` users and
+     `qH` hash calls (`forgeryBound`, `Reduction/ForgeryBound.lean`) is
+     `qH · (c + 6 / 2^144 + 2N / 2^256) + N(N - 1)/2 · (2^-256 + (2 · hashes + 1 + 4 qH) / 2^288)`:
+     per hash call, `c` bounds `coverMax`, the expectation of the *largest* covered FORS fraction
+     among the `N` users (the adversary attacks the worst-covered user, which costs the maximum
+     of `N` fractions, not `N` times one), `6 / 2^144` the 144-bit events as for one user, and
+     `2N / 2^256` the guesses of a seed; per pair of users, equal seeds, and an equal 144-bit
+     parameter together with a second equal value. The loss grows only with the worst user's
+     coverage, certified for `coverMax` at `2^10` to `2^40` users: 5 to 17 bits (standard), 4 to
+     13 bits (automated). The mode is `{direct, sign, verifier}`, each signing request one unit;
+     the transfer to the permutation (`usersCalls² / 2^509`) uses crude bounds on the honest
+     costs.
+
+   The quantum target is the direct form, and it has to be a direct proof too, since there is no
+   reduction to reuse. Its ingredients would presumably be the worst user's coverage rate in the
+   coverage part `√(24 ρ)` of `C_grover` (a quantum counterpart of `coverMax`, with new
+   certificates), the seed guesses per call, and per pair of users the same collision terms as
+   above. What decides the quantum loss is whether the hiding hybrid's charges stay per user or
+   add up over the hidden cells of all `N` users (the hidden masses of §3 of
+   `PROOF-STRATEGY.md`): not checked. The design note's earlier remark of a term
+   `num_users² / 2^144` for two keys sharing a public parameter is cruder than `main`'s pair term,
+   which needs an equal parameter *and* a second equal value, and has been corrected there.
 7. **Quantum seed-recovery resistance.** The seed enters only through the seed derivations, and
    the quantum development already hides it (`Quantum/SeedStage.lean`); a quantum counterpart of
    `SeedRecoveryResistant` at a Grover-type bound `≈ q² · 2^-256` looks within reach of the
