@@ -2,7 +2,8 @@
 
 This is the short version of `qrpm-design.md`, written to be read before it. It says what the proof
 is meant to show, how it gets there, where the cost in the bound comes from, and how far the Lean
-development is. Lean names appear only in §0 and in the map in §6.
+development is. Lean names appear only in §0 and in the map in §6. The dated history of what was
+written, found and decided is in `qrpm-log.md`.
 
 The route follows an earlier quantum proof written for an exploratory leanSPHINCS parameter set
 (leanVM pull request 760, "PR 760" below). Its constants guided the expected values given here;
@@ -268,10 +269,7 @@ repeats some queries (fixed; design note §7, item 8).
    fractions "at Keccak's sizes"). The proofs' structure should carry over; the numeric lemmas and
    the two coverage certificates (with new rates `ρ` for the new signing limits) have to be redone,
    and the design note's numbers with them.
-5. **The design note quotes an even older parameter set** in §3 and §4 (a 22 + 6 + 6 hypertree,
-   kept heights 9 and 22). The Lean code follows the scheme of this branch (§0); the note's numbers
-   need refreshing in any case.
-6. **The branch is behind `main`** (by 35 commits as of the date above), and `λ = 160` lives on
+5. **The branch is behind `main`** (by 35 commits as of the date above), and `λ = 160` lives on
    `sphincs-160`, not yet on `main`. Merging is separate work.
 
 ## 6. Map: proof steps to Lean modules
