@@ -198,7 +198,7 @@ theorem freshAt_of_succ_lt {seed : MasterSeed} {coins : Coins} (hnodup : Indices
     show (blocks shakePadFirst _).length + _ = _
     rw [length_blocks_keygenHashInput]
   rw [hcount] at hi
-  obtain ⟨j, hj, hget⟩ := List.mem_iff_getElem.1 ht
+  obtain ⟨j, hj, hget, hfirst⟩ := exists_first_getElem ht
   constructor
   · refine ⟨j, hj, ?_, ?_⟩
     · rw [hget]
@@ -211,10 +211,7 @@ theorem freshAt_of_succ_lt {seed : MasterSeed} {coins : Coins} (hnodup : Indices
       obtain ⟨hfields, hocc⟩ := hcontra
       have ht'' := List.mem_of_mem_take ht'
       have heq := query_eq_of_fields_eq hnodup ht'' ht hfields hocc
-      obtain ⟨j', hj', hgetj⟩ := List.mem_take_iff_getElem.1 ht'
-      have hnodup' := queries_nodup_of_indicesNodup hnodup
-      have hij : j' = j := hnodup'.getElem_inj_iff.1 (hgetj.trans (heq.trans hget.symm))
-      omega
+      exact hfirst (heq ▸ ht')
   · intro hbase
     unfold base at hbase
     rcases Finset.mem_union.1 hbase with hbase | hbase

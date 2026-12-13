@@ -71,29 +71,6 @@ theorem squeezeSlots_setRateKey {seed : MasterSeed} {coins : Coins} {s : CoinSlo
 theorem keys_blocks : (ShakeRead.keys).blocks = 1 := by
   rw [ShakeRead.blocks, ShakeRead.bytes, hashBytes_eq]
 
-/-- The honest queries are distinct under distinct indices. -/
-theorem queries_nodup_of_indicesNodup {seed : MasterSeed} {coins : Coins}
-    (h : IndicesNodup seed coins) :
-    (queries (coinHashes coins) (honestCallsOf seed)).Nodup := by
-  unfold IndicesNodup honestIndices at h
-  have hpair := (List.nodup_flatMap.1 h).2
-  rw [List.nodup_iff_injective_getElem]
-  intro i j hij
-  by_contra hne
-  have hmem : ∀ t : SchemeHashSpec.Domain,
-      (⟨.rateKey, coinIndexOf (inputOf' t) 0 zero_lt_maxRounds⟩ : CoinName) ∈ queryIndices t :=
-    fun t ↦ (mem_queryIndices_iff t _).2 ⟨0, zero_lt_idealRoundCount t, zero_lt_maxRounds, rfl⟩
-  simp only at hij
-  rcases Nat.lt_or_gt_of_ne (Fin.val_ne_of_ne hne) with hlt | hlt
-  · have hdis := (List.pairwise_iff_getElem.1 hpair) i j i.isLt j.isLt hlt
-    simp only [Function.onFun] at hdis
-    rw [hij] at hdis
-    exact hdis (hmem _) (hmem _)
-  · have hdis := (List.pairwise_iff_getElem.1 hpair) j i j.isLt i.isLt hlt
-    simp only [Function.onFun] at hdis
-    rw [hij] at hdis
-    exact hdis (hmem _) (hmem _)
-
 /-! ## The squeeze cells are coins read fresh -/
 
 theorem prevSlot_coinIndexOf' (input : HashInput) (round : ℕ) (h : round < maxRounds) :
@@ -128,7 +105,7 @@ theorem prevSlot_freshAt_of_mem_squeezeSlots {seed : MasterSeed} {coins : Coins}
     simp only [coinIndexOf, Prod.mk.injEq, Fin.mk.injEq, true_and, and_true]
     omega
   rw [hidx]
-  obtain ⟨i, hi, hget⟩ := List.mem_iff_getElem.1 ht
+  obtain ⟨i, hi, hget, hfirst⟩ := exists_first_getElem ht
   constructor
   · refine ⟨i, hi, ?_, ?_⟩
     · rw [hget]
@@ -143,10 +120,7 @@ theorem prevSlot_freshAt_of_mem_squeezeSlots {seed : MasterSeed} {coins : Coins}
       obtain ⟨hfields, hocc⟩ := hcontra
       have ht'' := List.mem_of_mem_take ht'
       have heq := query_eq_of_fields_eq hnodup ht'' ht hfields hocc
-      obtain ⟨j, hj, hgetj⟩ := List.mem_take_iff_getElem.1 ht'
-      have hnodup' := queries_nodup_of_indicesNodup hnodup
-      have hij : j = i := hnodup'.getElem_inj_iff.1 (hgetj.trans (heq.trans hget.symm))
-      omega
+      exact hfirst (heq ▸ ht')
   · intro hbase
     unfold base at hbase
     rcases Finset.mem_union.1 hbase with hbase | hbase

@@ -222,7 +222,7 @@ theorem viewHashes_eq_coinHashes_honest {t : SchemeHashSpec.Domain}
   viewHashes_eq_coinHashes keys₀ π seed coins hclean (honestCallsOf seed)
     (fun _ ht' ↦ length_roundsOf_le_maxRounds _ π seed ht')
     (fun t' ht' ↦ ⟨idealRoundCount_le_maxRounds π seed coins ht',
-      fun _ h ↦ List.mem_flatMap.2 ⟨t', ht', h⟩⟩) t ht
+      fun _ h ↦ List.mem_flatMap.2 ⟨t', mem_honestQueries.2 ht', h⟩⟩) t ht
 
 /-- The agreement at the honest queries, at the two tables. -/
 theorem hashes_coinTable_of_mem {t : SchemeHashSpec.Domain}
@@ -406,7 +406,7 @@ theorem inputPorts_coinTable {input : HashInput}
   exact flatMap_roundPorts_eq_idealAbsorb keys₀ π seed coins hclean input 0 0
     (blocks padFirst input)
     (by rw [Nat.zero_add]; exact idealRoundCount_le_maxRounds π seed coins ht)
-    fun _ h ↦ List.mem_flatMap.2 ⟨.inl input, ht, h⟩
+    fun _ h ↦ List.mem_flatMap.2 ⟨.inl input, mem_honestQueries.2 ht, h⟩
 
 /-- **The batches of the coins' table are the batches of the ideal data.** -/
 theorem batchPorts_coinTable :

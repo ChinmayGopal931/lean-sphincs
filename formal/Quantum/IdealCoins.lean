@@ -145,11 +145,152 @@ def idealRecords (π : Equiv.Perm SpongeState) (coins : Coins) :
   | .inr (input, read) =>
     idealAbsorb π coins input 0 0 (blocks shakePadFirst input ++ List.replicate (read.blocks - 1) 0)
 
-/-- **The ideal history**: the records of every honest query under the ideal answers, in
-order. -/
+/-! ## The distinct honest queries -/
+
+/-- **The first occurrences** of the elements of a list, in the order first met: the list with
+every repeat of an earlier element removed. -/
+def firstOccurrences {α : Type} [DecidableEq α] (l : List α) : List α :=
+  l.reverse.dedup.reverse
+
+section firstOccurrences
+
+variable {α : Type} [DecidableEq α]
+
+@[simp]
+theorem mem_firstOccurrences {l : List α} {a : α} : a ∈ firstOccurrences l ↔ a ∈ l := by
+  simp [firstOccurrences]
+
+theorem nodup_firstOccurrences (l : List α) : (firstOccurrences l).Nodup :=
+  List.nodup_reverse.2 (List.nodup_dedup _)
+
+theorem firstOccurrences_sublist (l : List α) : List.Sublist (firstOccurrences l) l := by
+  simpa [firstOccurrences] using (List.dedup_sublist l.reverse).reverse
+
+@[simp]
+theorem firstOccurrences_nil : firstOccurrences ([] : List α) = [] :=
+  rfl
+
+/-- An element met again leaves the first occurrences as they are. -/
+theorem firstOccurrences_append_singleton_of_mem {l : List α} {a : α} (h : a ∈ l) :
+    firstOccurrences (l ++ [a]) = firstOccurrences l := by
+  simp [firstOccurrences, List.dedup_cons_of_mem (List.mem_reverse.2 h)]
+
+/-- A new element is appended to the first occurrences. -/
+theorem firstOccurrences_append_singleton_of_not_mem {l : List α} {a : α} (h : a ∉ l) :
+    firstOccurrences (l ++ [a]) = firstOccurrences l ++ [a] := by
+  simp [firstOccurrences, List.dedup_cons_of_notMem (mt List.mem_reverse.1 h)]
+
+theorem firstOccurrences_eq_self {l : List α} (h : l.Nodup) : firstOccurrences l = l := by
+  simp [firstOccurrences, List.dedup_eq_self.2 (List.nodup_reverse.2 h)]
+
+/-- **The first occurrences of a prefix are a prefix of the first occurrences.** -/
+theorem firstOccurrences_take_prefix (l : List α) (i : ℕ) :
+    List.IsPrefix (firstOccurrences (l.take i)) (firstOccurrences l) := by
+  induction l using List.reverseRecOn generalizing i with
+  | nil => simp
+  | append_singleton l a ih =>
+    by_cases hi : i ≤ l.length
+    · rw [List.take_append_of_le_length hi]
+      refine (ih i).trans ?_
+      by_cases ha : a ∈ l
+      · rw [firstOccurrences_append_singleton_of_mem ha]
+      · rw [firstOccurrences_append_singleton_of_not_mem ha]
+        exact List.prefix_append _ _
+    · rw [List.take_of_length_le (by rw [List.length_append, List.length_singleton]; omega)]
+
+/-- **Every prefix of the first occurrences is the first occurrences of a prefix.** -/
+theorem exists_take_firstOccurrences (l : List α) (i : ℕ) :
+    ∃ j ≤ l.length, (firstOccurrences l).take i = firstOccurrences (l.take j) := by
+  induction l using List.reverseRecOn generalizing i with
+  | nil => exact ⟨0, le_rfl, by simp⟩
+  | append_singleton l a ih =>
+    by_cases ha : a ∈ l
+    · rw [firstOccurrences_append_singleton_of_mem ha]
+      obtain ⟨j, hj, h⟩ := ih i
+      refine ⟨j, by rw [List.length_append]; omega, ?_⟩
+      rw [h, List.take_append_of_le_length hj]
+    · rw [firstOccurrences_append_singleton_of_not_mem ha]
+      by_cases hi : i ≤ (firstOccurrences l).length
+      · obtain ⟨j, hj, h⟩ := ih i
+        refine ⟨j, by rw [List.length_append]; omega, ?_⟩
+        rw [List.take_append_of_le_length hi, h, List.take_append_of_le_length hj]
+      · refine ⟨l.length + 1, by rw [List.length_append, List.length_singleton], ?_⟩
+        rw [List.take_of_length_le (by rw [List.length_append, List.length_singleton]; omega),
+          List.take_of_length_le (by rw [List.length_append, List.length_singleton]),
+          firstOccurrences_append_singleton_of_not_mem ha]
+
+/-- **The first occurrences commute with a map injective on the list.** -/
+theorem firstOccurrences_map_of_injOn {β : Type} [DecidableEq β] (f : α → β) {l : List α}
+    (hf : Set.InjOn f {a | a ∈ l}) : firstOccurrences (l.map f) = (firstOccurrences l).map f := by
+  induction l using List.reverseRecOn with
+  | nil => rfl
+  | append_singleton l a ih =>
+    have hf' : Set.InjOn f {a | a ∈ l} := fun x hx y hy ↦
+      hf (List.mem_append_left _ hx) (List.mem_append_left _ hy)
+    have hiff : f a ∈ l.map f ↔ a ∈ l := by
+      refine ⟨fun h ↦ ?_, List.mem_map_of_mem⟩
+      obtain ⟨b, hb, hfb⟩ := List.mem_map.1 h
+      rw [← hf (List.mem_append_left _ hb) (List.mem_append_right _ (List.mem_singleton_self a))
+        hfb]
+      exact hb
+    rw [List.map_append, List.map_singleton]
+    by_cases ha : a ∈ l
+    · rw [firstOccurrences_append_singleton_of_mem (hiff.2 ha),
+        firstOccurrences_append_singleton_of_mem ha, ih hf']
+    · rw [firstOccurrences_append_singleton_of_not_mem (mt hiff.1 ha),
+        firstOccurrences_append_singleton_of_not_mem ha, ih hf', List.map_append,
+        List.map_singleton]
+
+/-- **The first position of an element of a list**: a position holding it before which it does
+not occur. -/
+theorem exists_first_getElem {l : List α} {a : α} (h : a ∈ l) :
+    ∃ j, ∃ hj : j < l.length, l[j] = a ∧ a ∉ l.take j := by
+  induction l with
+  | nil => simp at h
+  | cons b l ih =>
+    by_cases hb : b = a
+    · exact ⟨0, by simp, by simp [hb], by simp⟩
+    · obtain ⟨j, hj, hget, hnot⟩ := ih ((List.mem_cons.1 h).resolve_left (Ne.symm hb))
+      refine ⟨j + 1, by simp only [List.length_cons]; omega, by simpa using hget, ?_⟩
+      rw [List.take_succ_cons, List.mem_cons]
+      rintro (h' | h')
+      · exact hb h'.symm
+      · exact hnot h'
+
+end firstOccurrences
+
+/-- **The honest queries**: the distinct queries of the honest calls under the ideal answers,
+in the order first made. The honest calls repeat queries (the signer recomputes a lower tree's
+nodes and chains at every landed index of the tree, and the layer messages above them), and the
+replay reads a repeated query off its history without visiting a cell, so the path of the
+honest calls visits the cells of each query once (design note §7, item 8). Irreducible: it is
+used through its lemmas, and unfolding it while deciding a property of the list would evaluate
+the honest calls. -/
+@[irreducible] noncomputable def honestQueries (seed : MasterSeed) (coins : Coins) :
+    List SchemeHashSpec.Domain :=
+  firstOccurrences (queries (coinHashes coins) (honestCallsOf seed))
+
+@[simp]
+theorem mem_honestQueries {seed : MasterSeed} {coins : Coins} {t : SchemeHashSpec.Domain} :
+    t ∈ honestQueries seed coins ↔ t ∈ queries (coinHashes coins) (honestCallsOf seed) := by
+  rw [honestQueries]
+  exact mem_firstOccurrences
+
+theorem nodup_honestQueries (seed : MasterSeed) (coins : Coins) :
+    (honestQueries seed coins).Nodup := by
+  rw [honestQueries]
+  exact nodup_firstOccurrences _
+
+theorem honestQueries_sublist (seed : MasterSeed) (coins : Coins) :
+    List.Sublist (honestQueries seed coins) (queries (coinHashes coins) (honestCallsOf seed)) := by
+  rw [honestQueries]
+  exact firstOccurrences_sublist _
+
+/-- **The ideal history**: the records of every honest query under the ideal answers, each
+distinct query once, in the order first made. -/
 noncomputable def idealHistory (π : Equiv.Perm SpongeState) (seed : MasterSeed) (coins : Coins) :
     CoinHistory :=
-  (queries (coinHashes coins) (honestCallsOf seed)).flatMap (idealRecords π coins)
+  (honestQueries seed coins).flatMap (idealRecords π coins)
 
 /-- **Clean coins**: the path of the honest calls under the coins is the ideal history. -/
 def Clean (π : Equiv.Perm SpongeState) (seed : MasterSeed) (coins : Coins) : Prop :=
@@ -279,7 +420,7 @@ theorem mem_idealHistory_of_mem_idealRecords {t : SchemeHashSpec.Domain}
     (ht : t ∈ queries (coinHashes coins) (honestCallsOf seed))
     {record : Record CoinIndex SpongeKind.Cell SpongeKind.Val}
     (h : record ∈ idealRecords π coins t) : record ∈ idealHistory π seed coins :=
-  List.mem_flatMap.2 ⟨t, ht, h⟩
+  List.mem_flatMap.2 ⟨t, mem_honestQueries.2 ht, h⟩
 
 /-- **Every honest query under the ideal answers replays at the ideal history to its ideal
 answer.** -/

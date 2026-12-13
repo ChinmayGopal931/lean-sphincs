@@ -145,11 +145,12 @@ theorem cells_idealRecords_eq {t : SchemeHashSpec.Domain}
   cases t with
   | inl input =>
     exact cells_idealAbsorb_eq keys₀ π seed coins hclean input 0 0 _
-      (by rw [Nat.zero_add]; exact hle) fun record h ↦ List.mem_flatMap.2 ⟨.inl input, ht, h⟩
+      (by rw [Nat.zero_add]; exact hle) fun record h ↦
+        List.mem_flatMap.2 ⟨.inl input, mem_honestQueries.2 ht, h⟩
   | inr call =>
     exact cells_idealAbsorb_eq keys₀ π seed coins hclean call.1 0 0 _
       (by rw [Nat.zero_add, List.length_append, List.length_replicate]; exact hle)
-      fun record h ↦ List.mem_flatMap.2 ⟨.inr call, ht, h⟩
+      fun record h ↦ List.mem_flatMap.2 ⟨.inr call, mem_honestQueries.2 ht, h⟩
 
 /-- **A cell is a cell of a round of the honest calls at the coins' table iff it is a cell of
 the ideal history.** -/
@@ -168,7 +169,7 @@ theorem exists_round_iff_mem_cells (c : SpongeCell RateBits CapacityBits) :
         c ∈ roundCells (coinKeys keys₀ π seed coins) π round) ↔
       kindCellOf c ∈ History.cells (idealHistory π seed coins) := by
   simp only [mem_honestRoundSet_coinKeys_iff keys₀ π seed coins hclean, History.cells,
-    idealHistory, List.map_flatMap, List.mem_flatMap, List.mem_map]
+    idealHistory, List.map_flatMap, List.mem_flatMap, List.mem_map, mem_honestQueries]
   constructor
   · rintro ⟨round, ⟨t, ht, hround⟩, hc⟩
     have hmem : c ∈ (idealRecords π coins t).map recordCell := by
@@ -280,8 +281,9 @@ theorem squeezeCell_injOn_of_clean : ∀ slot ∈ squeezeSlots seed coins,
   obtain ⟨call', ht', hrec'⟩ := exists_shake_of_mem_squeezeSlots π seed coins hslot'
   have hnodup : ((idealHistory π seed coins).map fun record ↦ record.1.cell).Nodup :=
     idealHistory_cells_nodup π seed coins hclean
-  have h := List.inj_on_of_nodup_map hnodup (List.mem_flatMap.2 ⟨_, ht, hrec⟩)
-    (List.mem_flatMap.2 ⟨_, ht', hrec'⟩)
+  have h := List.inj_on_of_nodup_map hnodup
+    (List.mem_flatMap.2 ⟨_, mem_honestQueries.2 ht, hrec⟩)
+    (List.mem_flatMap.2 ⟨_, mem_honestQueries.2 ht', hrec'⟩)
     (show (⟨.capacityKeyIn, squeezeCell coins slot⟩ : Σ k, SpongeKind.Cell k) =
       ⟨.capacityKeyIn, squeezeCell coins slot'⟩ by rw [heq])
   have hvisit := (Sigma.mk.inj_iff.1 h).1
@@ -293,13 +295,14 @@ theorem squeezeCell_not_mem_keccakKeyInCells_of_clean : ∀ slot ∈ squeezeSlot
   obtain ⟨call, ht, hrec⟩ := exists_shake_of_mem_squeezeSlots π seed coins hslot
   obtain ⟨input, hin, index, encoding, v, hrec'⟩ :=
     exists_record_of_mem_keccakKeyInCells π seed coins hb
-  have hnodup : (((queries (coinHashes coins) (honestCallsOf seed)).flatMap
+  have hnodup : (((honestQueries seed coins).flatMap
       (idealRecords π coins)).map fun record ↦ record.1.cell).Nodup :=
     idealHistory_cells_nodup π seed coins hclean
   have hin' : (.inl input : SchemeHashSpec.Domain) ∈
       queries (coinHashes coins) (honestCallsOf seed) :=
     mem_queries_honestCallsOf_of_mem_honestPool (coinSeeded seed coins) hin
-  exact ne_of_nodup_flatMap hnodup hin' ht Sum.inl_ne_inr hrec' hrec rfl
+  exact ne_of_nodup_flatMap hnodup (mem_honestQueries.2 hin')
+    (mem_honestQueries.2 ht) Sum.inl_ne_inr hrec' hrec rfl
 
 theorem squeezeSlot_ne_keccakSlot_of_clean : ∀ slot ∈ squeezeSlots seed coins,
     ∀ input ∈ honestPool (coinSeeded seed coins), ∀ round < (blocks padFirst input).length,
@@ -308,13 +311,14 @@ theorem squeezeSlot_ne_keccakSlot_of_clean : ∀ slot ∈ squeezeSlots seed coin
   obtain ⟨call, ht, hrec⟩ := exists_shake_of_mem_squeezeSlots π seed coins hslot
   have hrec' := keyIn_record_mem_idealAbsorb π coins input 0 0 (blocks padFirst input) round
     hround round h (Nat.zero_add _)
-  have hnodup : (((queries (coinHashes coins) (honestCallsOf seed)).flatMap
+  have hnodup : (((honestQueries seed coins).flatMap
       (idealRecords π coins)).map fun record ↦ record.1.index).Nodup :=
     indices_idealHistory_nodup π seed coins hclean
   have hin' : (.inl input : SchemeHashSpec.Domain) ∈
       queries (coinHashes coins) (honestCallsOf seed) :=
     mem_queries_honestCallsOf_of_mem_honestPool (coinSeeded seed coins) hin
-  refine ne_of_nodup_flatMap hnodup hin' ht Sum.inl_ne_inr hrec' hrec ?_
+  refine ne_of_nodup_flatMap hnodup (mem_honestQueries.2 hin')
+    (mem_honestQueries.2 ht) Sum.inl_ne_inr hrec' hrec ?_
   show (⟨.capacityKeyIn, coinIndexOf input round h⟩ : Σ k, CoinIndex k) = ⟨.capacityKeyIn, slot⟩
   rw [heq]
 

@@ -238,7 +238,8 @@ theorem squeezeRecord_mem_idealHistory {slot : CoinSlot} (hslot : slot ∈ squee
     | inr call' =>
       cases Option.some.inj hcall
       exact ht
-  exact List.mem_flatMap.2 ⟨.inr call, ht', squeezeRecord_mem_idealRecords π coins hk h⟩
+  exact List.mem_flatMap.2 ⟨.inr call, mem_honestQueries.2 ht',
+    squeezeRecord_mem_idealRecords π coins hk h⟩
 
 end squeeze
 

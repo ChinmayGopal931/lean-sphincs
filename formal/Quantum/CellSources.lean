@@ -163,10 +163,10 @@ theorem Reconstructed.stateBefore_eq (input : HashInput) (r : ℕ) :
   rw [stateBefore_zero, stateBefore_zero, hc.idealState_eq]
 
 theorem Reconstructed.roundsAt_eq (s : CoinSlot) : roundsAt seed c s = roundsAt seed coins s := by
-  simp only [roundsAt, queryRounds, hc.coinHashes_eq]
+  simp only [roundsAt, queryRounds, honestQueries, hc.coinHashes_eq]
 
 theorem Reconstructed.indicesNodup_iff : IndicesNodup seed c ↔ IndicesNodup seed coins := by
-  simp only [IndicesNodup, honestIndices, hc.coinHashes_eq]
+  simp only [IndicesNodup, honestIndices, honestQueries, hc.coinHashes_eq]
 
 end reconstructed
 
@@ -423,7 +423,7 @@ theorem exists_source {record : Record CoinIndex SpongeKind.Cell SpongeKind.Val}
       ∃ name ∈ ownCoins (slotFields (inputOf' t)) (occurrenceOf (inputOf' t)),
         coins name ∈ sourceValues π seed coins keys K (spongeCellOf record.1.cell) name := by
   obtain ⟨t, ht, hrec⟩ := List.mem_flatMap.1 hrec
-  rw [hc.queries_eq] at ht
+  rw [mem_honestQueries, hc.queries_eq] at ht
   refine ⟨t, ht, hrec, ?_⟩
   have hle : idealRoundCount t ≤ maxRounds := idealRoundCount_le_maxRounds π seed coins ht
   obtain ⟨i, hi, hmax, hround⟩ := (mem_idealRecords_iff π c t hle record).1 hrec

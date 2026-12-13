@@ -80,15 +80,33 @@ theorem queryIndices_unseedDomain (coins : Coins) (seed : MasterSeed) {t : Schem
       have := hashBytes_eq
       omega
 
+/-- **Stripping the seeds is injective on the honest queries of one seed**: a derivation's input
+is its input without the seed, then the seed. -/
+theorem injOn_unseedDomain (coins : Coins) (seed : MasterSeed) :
+    Set.InjOn unseedDomain {t | t ∈ queries (coinHashes coins) (honestCallsOf seed)} := by
+  intro t ht t' ht' heq
+  rcases t with input | ⟨input, read⟩ <;> rcases t' with input' | ⟨input', read'⟩ <;>
+    simp only [unseedDomain, Sum.inl.injEq, Sum.inr.injEq, reduceCtorEq, Prod.mk.injEq] at heq
+  · rw [heq]
+  · obtain ⟨parameter, domain, rfl⟩ := exists_keygenHashInput_of_mem_queries coins seed ht
+    obtain ⟨parameter', domain', rfl⟩ := exists_keygenHashInput_of_mem_queries coins seed ht'
+    have h : reseed seed (keygenHashInput parameter domain seed) =
+        reseed seed (keygenHashInput parameter' domain' seed) := by
+      rw [reseed, reseed, heq.1]
+    rw [reseed_keygenHashInput, reseed_keygenHashInput] at h
+    rw [h, heq.2]
+
 /-- **The honest indices are the same at every seed.** -/
 theorem honestIndices_seed (coins : Coins) (seed seed' : MasterSeed) :
     honestIndices seed coins = honestIndices seed' coins := by
   have h : ∀ seed, honestIndices seed coins =
-      ((queries (coinHashes coins) (honestCallsOf seed)).map unseedDomain).flatMap queryIndices :=
+      (firstOccurrences ((queries (coinHashes coins) (honestCallsOf seed)).map
+        unseedDomain)).flatMap queryIndices :=
     fun seed ↦ by
-      unfold honestIndices
-      rw [List.flatMap_map]
-      exact List.flatMap_congr fun t ht ↦ (queryIndices_unseedDomain coins seed ht).symm
+      unfold honestIndices honestQueries
+      rw [firstOccurrences_map_of_injOn _ (injOn_unseedDomain coins seed), List.flatMap_map]
+      exact List.flatMap_congr fun t ht ↦
+        (queryIndices_unseedDomain coins seed (mem_firstOccurrences.1 ht)).symm
   rw [h seed, h seed', map_unseedDomain_queries_honestCallsOf coins seed seed']
 
 /-- **Distinct indices at one seed are distinct indices at every seed.** -/

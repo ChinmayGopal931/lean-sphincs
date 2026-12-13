@@ -140,7 +140,7 @@ theorem mem_idealHistory_of_mem {t : SchemeHashSpec.Domain}
     (ht : t ∈ queries (coinHashes coins) (honestCallsOf seed))
     {record : Record CoinIndex SpongeKind.Cell SpongeKind.Val}
     (h : record ∈ idealRecords π coins t) : record ∈ idealHistory π seed coins :=
-  List.mem_flatMap.2 ⟨t, ht, h⟩
+  List.mem_flatMap.2 ⟨t, mem_honestQueries.2 ht, h⟩
 
 /-- **Two ideal records of the honest calls with the same index are the same record.** -/
 theorem idealRecord_eq_of_index_eq

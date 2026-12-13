@@ -128,8 +128,9 @@ def CellCollision (π : Equiv.Perm SpongeState) (seed : MasterSeed) (coins : Coi
 theorem exists_query_of_mem_idealHistory {π : Equiv.Perm SpongeState} {seed : MasterSeed}
     {coins : Coins} {record : Record CoinIndex SpongeKind.Cell SpongeKind.Val}
     (h : record ∈ idealHistory π seed coins) :
-    ∃ t ∈ queries (coinHashes coins) (honestCallsOf seed), record ∈ idealRecords π coins t :=
-  List.mem_flatMap.1 h
+    ∃ t ∈ queries (coinHashes coins) (honestCallsOf seed), record ∈ idealRecords π coins t := by
+  obtain ⟨t, ht, hrec⟩ := List.mem_flatMap.1 h
+  exact ⟨t, mem_honestQueries.1 ht, hrec⟩
 
 /-- **Under distinct indices, an ideal history whose cells repeat has a collision.** -/
 theorem cellCollision_of_not_nodup (π : Equiv.Perm SpongeState) (seed : MasterSeed)

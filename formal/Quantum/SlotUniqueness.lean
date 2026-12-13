@@ -80,7 +80,7 @@ theorem map_index_idealRecords (π : Equiv.Perm SpongeState) (coins : Coins)
 
 /-- **The honest indices**: the indices of the ideal records of the honest queries. -/
 noncomputable def honestIndices (seed : MasterSeed) (coins : Coins) : List CoinName :=
-  (queries (coinHashes coins) (honestCallsOf seed)).flatMap queryIndices
+  (honestQueries seed coins).flatMap queryIndices
 
 /-- The indices of the ideal history are the honest indices. -/
 theorem indices_idealHistory_eq (π : Equiv.Perm SpongeState) (seed : MasterSeed) (coins : Coins) :
@@ -148,15 +148,15 @@ variable (seed : MasterSeed) (coins : Coins) (s : CoinSlot)
 
 theorem honestIndices_setKeyIn (v : CapacityBits) :
     honestIndices seed (setKeyIn coins s v) = honestIndices seed coins := by
-  simp only [honestIndices, queries_coinHashes_setKeyIn]
+  simp only [honestIndices, honestQueries_setKeyIn]
 
 theorem honestIndices_setKeyOut (v : CapacityBits) :
     honestIndices seed (setKeyOut coins s v) = honestIndices seed coins := by
-  simp only [honestIndices, queries_coinHashes_setKeyOut]
+  simp only [honestIndices, honestQueries_setKeyOut]
 
 theorem honestIndices_setRateKey (hs : Unread seed coins s) (v : RateBits) :
     honestIndices seed (setRateKey coins s v) = honestIndices seed coins := by
-  simp only [honestIndices, queries_coinHashes_setRateKey hs v]
+  simp only [honestIndices, honestQueries_setRateKey hs v]
 
 theorem indicesNodup_setKeyIn_iff (v : CapacityBits) :
     IndicesNodup seed (setKeyIn coins s v) ↔ IndicesNodup seed coins := by
@@ -195,14 +195,15 @@ end invariance
 query. -/
 noncomputable def queryRounds (seed : MasterSeed) (coins : Coins) :
     List (SchemeHashSpec.Domain × ℕ) :=
-  (queries (coinHashes coins) (honestCallsOf seed)).flatMap fun t ↦
+  (honestQueries seed coins).flatMap fun t ↦
     (List.range (idealRoundCount t)).map fun r ↦ (t, r)
 
 theorem mem_queryRounds_iff (seed : MasterSeed) (coins : Coins) (t : SchemeHashSpec.Domain)
     (r : ℕ) :
     (t, r) ∈ queryRounds seed coins ↔
       t ∈ queries (coinHashes coins) (honestCallsOf seed) ∧ r < idealRoundCount t := by
-  simp only [queryRounds, List.mem_flatMap, List.mem_map, List.mem_range, Prod.mk.injEq]
+  simp only [queryRounds, List.mem_flatMap, List.mem_map, List.mem_range, Prod.mk.injEq,
+    mem_honestQueries]
   constructor
   · rintro ⟨t', ht', r', hr', rfl, rfl⟩
     exact ⟨ht', hr'⟩
@@ -216,7 +217,8 @@ theorem length_queryRounds_le (seed : MasterSeed) (coins : Coins) :
   have h := roundsLE_honestCallsOf (φ := (1 : Equiv.Perm SpongeState)) (impl := coinHashes coins)
     seed
   rw [RoundsLE, roundsListWith, List.length_flatMap] at h
-  refine (List.sum_le_sum fun t _ ↦ ?_).trans h
+  refine (((honestQueries_sublist seed coins).map _).sum_le_sum fun _ _ ↦ Nat.zero_le _).trans
+    ((List.sum_le_sum fun t _ ↦ ?_).trans h)
   rw [List.length_map, List.length_range, idealRoundCount_eq_length_roundsOf]
 
 theorem zero_lt_idealRoundCount (t : SchemeHashSpec.Domain) : 0 < idealRoundCount t := by
@@ -288,15 +290,15 @@ variable (seed : MasterSeed) (coins : Coins) (s : CoinSlot)
 
 theorem queryRounds_setKeyIn (v : CapacityBits) :
     queryRounds seed (setKeyIn coins s v) = queryRounds seed coins := by
-  simp only [queryRounds, queries_coinHashes_setKeyIn]
+  simp only [queryRounds, honestQueries_setKeyIn]
 
 theorem queryRounds_setKeyOut (v : CapacityBits) :
     queryRounds seed (setKeyOut coins s v) = queryRounds seed coins := by
-  simp only [queryRounds, queries_coinHashes_setKeyOut]
+  simp only [queryRounds, honestQueries_setKeyOut]
 
 theorem queryRounds_setRateKey (hs : Unread seed coins s) (v : RateBits) :
     queryRounds seed (setRateKey coins s v) = queryRounds seed coins := by
-  simp only [queryRounds, queries_coinHashes_setRateKey hs v]
+  simp only [queryRounds, honestQueries_setRateKey hs v]
 
 theorem roundsAt_setKeyIn (v : CapacityBits) (s' : CoinSlot) :
     roundsAt seed (setKeyIn coins s v) s' = roundsAt seed coins s' := by
@@ -328,7 +330,7 @@ theorem query_eq_of_mem_queryIndices {t t' : SchemeHashSpec.Domain}
   have hmap : ((honestIndices seed coins).map id).Nodup := by
     rw [List.map_id]
     exact hnodup
-  exact ne_of_nodup_flatMap hmap ht ht' hne h h' rfl
+  exact ne_of_nodup_flatMap hmap (mem_honestQueries.2 ht) (mem_honestQueries.2 ht') hne h h' rfl
 
 /-- **Two honest rounds at one slot are one round.** -/
 theorem round_eq_of_coinIndexOf_eq {t t' : SchemeHashSpec.Domain} {r r' : ℕ}

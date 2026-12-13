@@ -160,6 +160,20 @@ theorem queries_coinHashes_setKeyOut (seed : MasterSeed) (coins : Coins) (s : Co
       queries (coinHashes coins) (honestCallsOf seed) := by
   rw [coinHashes_setKeyOut]
 
+/-- The distinct honest queries do not change with the rate coin of a slot no answer reads. -/
+theorem honestQueries_setRateKey {seed : MasterSeed} {coins : Coins} {s : CoinSlot}
+    (hs : Unread seed coins s) (v : RateBits) :
+    honestQueries seed (setRateKey coins s v) = honestQueries seed coins := by
+  rw [honestQueries, queries_coinHashes_setRateKey hs v, honestQueries]
+
+theorem honestQueries_setKeyIn (seed : MasterSeed) (coins : Coins) (s : CoinSlot)
+    (v : CapacityBits) : honestQueries seed (setKeyIn coins s v) = honestQueries seed coins := by
+  rw [honestQueries, queries_coinHashes_setKeyIn, honestQueries]
+
+theorem honestQueries_setKeyOut (seed : MasterSeed) (coins : Coins) (s : CoinSlot)
+    (v : CapacityBits) : honestQueries seed (setKeyOut coins s v) = honestQueries seed coins := by
+  rw [honestQueries, queries_coinHashes_setKeyOut, honestQueries]
+
 /-! ## The honest slots -/
 
 /-- The slots of the rounds of a query. -/

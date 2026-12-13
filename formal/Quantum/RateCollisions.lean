@@ -128,10 +128,12 @@ theorem head_carries_or_keys (coins : Coins) (seed : MasterSeed) {t : SchemeHash
 
 /-! ## The prefix condition at a query -/
 
-/-- **A slot of a query at position `j` has fields and occurrence no earlier query has**, under
-distinct indices. -/
+/-- **A slot of a query at the first position `j` it is made has fields and occurrence no
+earlier query has**, under distinct indices. -/
 theorem prefix_cond_of_nodup {seed : MasterSeed} {coins : Coins} (hnodup : IndicesNodup seed coins)
     {j : ℕ} (hj : j < (queries (coinHashes coins) (honestCallsOf seed)).length)
+    (hfirst : (queries (coinHashes coins) (honestCallsOf seed))[j] ∉
+      (queries (coinHashes coins) (honestCallsOf seed)).take j)
     (a : CoinSlot) (hfields : a.1 = slotFields (inputOf' (queries (coinHashes coins)
       (honestCallsOf seed))[j])) (hocc : a.2.2 = occurrenceOf (inputOf'
       (queries (coinHashes coins) (honestCallsOf seed))[j])) :
@@ -144,10 +146,7 @@ theorem prefix_cond_of_nodup {seed : MasterSeed} {coins : Coins} (hnodup : Indic
   have ht' := List.mem_of_mem_take ht
   have heq := query_eq_of_fields_eq hnodup ht' (List.getElem_mem hj) (hf.trans hfields)
     (ho.trans hocc)
-  obtain ⟨j', hj', hgetj⟩ := List.mem_take_iff_getElem.1 ht
-  have hnodup' := queries_nodup_of_indicesNodup hnodup
-  have : j' = j := hnodup'.getElem_inj_iff.1 (hgetj.trans heq)
-  omega
+  exact hfirst (heq ▸ ht)
 
 /-! ## The events -/
 
@@ -508,10 +507,11 @@ theorem freshHit_or_unreadHit_of_inr {seed : MasterSeed} {coins : Coins}
       ∃ a, PoolUnread seed coins a ∧ UnreadHit seed coins a := by
   obtain ⟨t', k'⟩ := tr'
   obtain ⟨ht', hk'⟩ := (mem_queryRounds_iff seed coins t' k').1 htr'
-  obtain ⟨j, hj, hget⟩ := List.mem_iff_getElem.1 ht
-  obtain ⟨j', hj', hget'⟩ := List.mem_iff_getElem.1 ht'
+  obtain ⟨j, hj, hget, hfirst⟩ := exists_first_getElem ht
+  obtain ⟨j', hj', hget', hfirst'⟩ := exists_first_getElem ht'
   have hfresh := freshAt_of_succ_lt hnodup ht hk hmax
-  have hprefixj := prefix_cond_of_nodup hnodup hj (coinIndexOf input k hmax)
+  have hprefixj := prefix_cond_of_nodup hnodup hj (by rw [hget]; exact hfirst)
+    (coinIndexOf input k hmax)
     (by rw [hget]; rfl) (by rw [hget]; rfl)
   by_cases hle : j' ≤ j
   · -- the partner is a round of a query up to the derivation's
@@ -547,7 +547,8 @@ theorem freshHit_or_unreadHit_of_inr {seed : MasterSeed} {coins : Coins}
           (mem_queryRounds_iff seed coins _ _).2 ⟨ht, hk⟩, fun h ↦ hne h.symm, heq.symm⟩
       · -- a later round of a later derivation: its coin is fresh, ours in its prefix
         have hfresh' := freshAt_of_succ_lt hnodup ht' hk' hmax₁
-        have hprefixj' := prefix_cond_of_nodup hnodup hj' (coinIndexOf input' k₁ hmax₁)
+        have hprefixj' := prefix_cond_of_nodup hnodup hj' (by rw [hget']; exact hfirst')
+          (coinIndexOf input' k₁ hmax₁)
           (by rw [hget']; rfl) (by rw [hget']; rfl)
         refine Or.inl ⟨coinIndexOf input' k₁ hmax₁, hfresh', ?_⟩
         unfold FreshHit
