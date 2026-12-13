@@ -10,7 +10,7 @@ public import Mathlib.Algebra.Field.GeomSum
 # The FORS coverage certificates
 
 Slice S5 of `quantum-security/qrpm-design.md` (§3.5, §3.8), part 1: the coverage rates of the
-two keys, certified by the kernel.
+two pruning profiles, certified by the kernel.
 
 **The coverage probability.** The signer's randomizer walk lands every signed message
 uniformly in the kept subtree, so the load of one kept FORS instance is binomial,
@@ -30,9 +30,10 @@ under `Bin(N, p)` by three exact rationals: the loads below a cut `M₀`, with t
 `(1 + p)^(N - M₀)` (`one_sub_pow_le_inv_expansion`, since `(1 - p)^K (1 + p)^K ≤ 1`), and the
 loads from the cut on by a geometric tail with ratio `N p / (M₀ + 1)`
 (`sum_choose_mul_pow_Ico_le`). At the cut `40` and `24` expansion terms the kernel checks the
-two keys (`coverageProbability_standardUsersKey_le`, `coverageProbability_automatedUsersKey_le`):
+two pruning profiles (`coverageProbability_standardUsersKey_le`,
+`coverageProbability_automatedUsersKey_le`):
 
-| key | kept index bits | limit | rate |
+| pruning profile | kept index bits | limit | rate |
 |---|---|---|---|
 | standard users | 20 | 340,000 | `0.6198` |
 | automated users | 28 | 32,610,000 | `1.3343` |
@@ -74,8 +75,8 @@ theorem coveredFraction_le_one (trees height m : ℕ) : coveredFraction trees he
 def binomialMean (N : ℕ) (p : ℚ) (c : ℕ → ℚ) : ℚ :=
   ∑ m ∈ range (N + 1), (N.choose m : ℚ) * p ^ m * (1 - p) ^ (N - m) * c m
 
-/-- The coverage probability of a key: a fresh digest lands in the kept subtree, on an instance
-whose load is binomial in the signature limit, and its leaf selectors are all opened. -/
+/-- The coverage probability of a pruning profile: a fresh digest lands in the kept subtree, on an
+instance whose load is binomial in the signature limit, and its leaf selectors are all opened. -/
 def coverageProbability [Params] : ℚ :=
   2 ^ subtreeHeight / 2 ^ totalHeight *
     binomialMean signatureLimit (1 / 2 ^ subtreeHeight) (coveredFraction forsTrees forsHeight)
@@ -211,15 +212,15 @@ theorem binomialMean_le (N M₀ I : ℕ) (p : ℚ) (c : ℕ → ℚ) (hp0 : 0 �
   rw [← sum_range_add_sum_Ico _ (Nat.le_succ_of_le hM)]
   exact add_le_add hlow htail
 
-/-! ## The two keys -/
+/-! ## The two pruning profiles -/
 
-/-- The certified coverage rate of the standard users' key, in units of `2^-144`. -/
+/-- The certified coverage rate of the standard pruning profile, in units of `2^-144`. -/
 def coverageRateStandardUsers : ℚ := 6198 / 10 ^ 4
 
-/-- The certified coverage rate of the automated users' key, in units of `2^-144`. -/
+/-- The certified coverage rate of the automated pruning profile, in units of `2^-144`. -/
 def coverageRateAutomatedUsers : ℚ := 13343 / 10 ^ 4
 
-/-- The standard users' key (`2^20` kept instances, `340,000` signatures) is covered with
+/-- The standard pruning profile (`2^20` kept instances, `340,000` signatures) is covered with
 probability at most `0.6198 · 2^-144`. -/
 theorem coverageProbability_standardUsersKey_le :
     @coverageProbability standardUsersKey ≤ coverageRateStandardUsers / 2 ^ 144 := by
@@ -237,7 +238,7 @@ theorem coverageProbability_standardUsersKey_le :
   simp only [Nat.choose_eq_descFactorial_div_factorial]
   decide +kernel
 
-/-- The automated users' key (`2^28` kept instances, `32,610,000` signatures) is covered with
+/-- The automated pruning profile (`2^28` kept instances, `32,610,000` signatures) is covered with
 probability at most `1.3343 · 2^-144`. -/
 theorem coverageProbability_automatedUsersKey_le :
     @coverageProbability automatedUsersKey ≤ coverageRateAutomatedUsers / 2 ^ 144 := by

@@ -14,10 +14,10 @@ public import Mathlib.Analysis.SpecialFunctions.Pow.Real
 # The quantum security statement of leanSphincs in the QRPM
 
 The headline shape of `quantum-security/qrpm-design.md`, §0, for leanSphincs as specified
-(`Params.hyper18`, the two keys of `Statements/Security.lean`).
+(`Params.hyper18`, the two pruning profiles of `Statements/Security.lean`).
 
 **Status: a definition, not a theorem.** `QuantumStronglyUnforgeableRpm P shape` is a `def` of
-type `Prop`; this file, and the repository at this stage, prove it for no key `P` and no
+type `Prop`; this file, and the repository at this stage, prove it for no pruning profile `P` and no
 constants `shape`. What is proved here is only what the definition implies for weaker
 adversaries (`prEvent_plainForgeryGame_le_of_quantumStronglyUnforgeableRpm`: *if* the quantum
 statement holds, the classical adversaries are bounded). The quantum theorems for
@@ -47,11 +47,12 @@ reads `C_grover · attacker_depth · √attacker_parallelism`. The sequential st
 `attacker_depth = queries`. The term in `2^-163` is the sponge's capacity term, `163 = 512 / 4 +
 35`, the only term that depends on the capacity `512` rather than on the hash length.
 
-**The statement.** `QuantumStronglyUnforgeableRpm P shape`: for the key `P`, every parallel
-quantum adversary within the budgets wins the SUF-CMA game of `Quantum/ParallelGame.lean` against
-leanSphincs over the random permutation (`Rpm.rpmScheme`, the scheme of the classical
-`StronglyUnforgeable`) with probability at most `qrpmBound shape queries attacker_depth`. The game's
-state type is the sponge state `SpongeState` through `keccakStateEquiv`.
+**The statement.** `QuantumStronglyUnforgeableRpm P shape`: for the pruning profile `P`, every
+parallel quantum adversary within the budgets wins the SUF-CMA game of
+`Quantum/ParallelGame.lean` against leanSphincs over the random permutation (`Rpm.rpmScheme`, the
+scheme of the classical `StronglyUnforgeable`) with probability at most
+`qrpmBound shape queries attacker_depth`. The game's state type is the sponge state `SpongeState`
+through `keccakStateEquiv`.
 
 **The resources against the classical statement's.** The classical statement
 (`Model/SufCma.lean`) counts the work of a run by kind and charges the kinds of a counting mode to
@@ -105,7 +106,7 @@ noncomputable def qrpmBound (shape : BoundShape) (queries attacker_depth : ℕ) 
     shape.C_capacity * (queries : ℝ) ^ ((7 : ℝ) / 4) / 2 ^ 163) ^ 2
 
 /-- **Strong unforgeability of leanSphincs against quantum adversaries in the QRPM**, for the
-key `P`: every parallel quantum adversary that makes at most `queries` evaluations of
+pruning profile `P`: every parallel quantum adversary that makes at most `queries` evaluations of
 Keccak-f[1600] and its inverse, in at most `attacker_depth` rounds, and obtains at most
 `num_signatures ≤ signatureLimit` signatures, forges with probability at most
 `qrpmBound shape queries attacker_depth`. The scheme is leanSphincs over the random permutation

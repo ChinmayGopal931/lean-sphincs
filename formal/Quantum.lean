@@ -180,16 +180,16 @@ The quantum random-permutation model (QRPM) of `quantum-security/qrpm-design.md`
 model, the games, the budgets and the shape of the headline statement, for leanSphincs as this
 repository specifies it; and the toolkit, from slice T1 on. The classical security statements
 of `Statements/Security.lean` are the reference; the quantum statement is to be proved for the
-same scheme, keys and limits.
+same scheme, pruning profiles and limits.
 
 **Status: no quantum security theorem is proved yet.** This slice defines what the eventual
 theorems say and proves that the definitions behave as intended (the parallel game covers the
 sequential one, which covers the classical adversaries of the classical game). In particular:
 
 * `Quantum/Statement.lean` defines the proposition `QuantumStronglyUnforgeableRpm P shape`; no
-  file proves it for any key `P` or any constants `shape`. There is no quantum counterpart of
-  `hardwareWallet_rpm` and `bots_rpm` of `Statements/Security.lean` yet, and nothing in
-  `AxiomsCheck.lean` or `StatementsCheck.lean` refers to the quantum statement.
+  file proves it for any pruning profile `P` or any constants `shape`. There is no quantum
+  counterpart of `hardwareWallet_rpm` and `bots_rpm` of `Statements/Security.lean` yet, and
+  nothing in `AxiomsCheck.lean` or `StatementsCheck.lean` refers to the quantum statement.
 * The theorems of this directory are about the games and the model: the embedding of adversaries
   (`Quantum/Embedding.lean`, `Quantum/ClassicalAdversary.lean`), the fidelity of a round
   (`Quantum/ParallelGame.lean`) and the agreement of the quantum oracle with the lazily sampled
@@ -201,9 +201,9 @@ sequential one, which covers the classical adversaries of the classical game). I
 
 The remaining slices (design note §5: the toolkit T1 to T4, the scheme layer S1 to S7) are what
 turns the definition into theorems. A reader checking an intermediate stage should look for a
-theorem whose conclusion is `QuantumStronglyUnforgeableRpm P shape` with `P` one of the two keys
-and `shape` explicit numbers; until it exists, the quantum claim of the specification is not
-formally established.
+theorem whose conclusion is `QuantumStronglyUnforgeableRpm P shape` with `P` one of the two
+pruning profiles and `shape` explicit numbers; until it exists, the quantum claim of the
+specification is not formally established.
 
 * `Quantum/Model.lean`: the quantum oracle of a uniformly random permutation of
   `PermutationState`, with a forward and an inverse port, each `|x, y⟩ ↦ |x, y + π^{±1} x⟩`, and
@@ -1190,11 +1190,11 @@ with the deferred read-mass bound of §3.6.
   branch of a read with the empty outcome weighs at most that cell, and the verifier's leaves
   that stopped reading have weight zero (`potential_one_verifyReads_eq_zero`).
 * `Quantum/CoverageCertificate.lean` (S5): the FORS coverage rates certified by the kernel: the
-  coverage probability of a key (`coverageProbability`, a binomial mean over the loads of the
-  kept instances), the certificate's three parts (`binomialMean_le`: the loads below a cut,
-  their common factor `(1 - p)^(N - M₀)` bounded by a partial expansion, and a geometric
-  tail), and the two keys at the exact limits of `Scheme/Spec.lean`: `0.6198 · 2^-144` for the
-  standard users and `1.3343 · 2^-144` for the automated users
+  coverage probability of a pruning profile (`coverageProbability`, a binomial mean over the
+  loads of the kept instances), the certificate's three parts (`binomialMean_le`: the loads below
+  a cut, their common factor `(1 - p)^(N - M₀)` bounded by a partial expansion, and a geometric
+  tail), and the two pruning profiles at the exact limits of `Scheme/Spec.lean`:
+  `0.6198 · 2^-144` for the standard users and `1.3343 · 2^-144` for the automated users
   (`coverageProbability_standardUsersKey_le`, `coverageProbability_automatedUsersKey_le`).
 * `Quantum/CoverageCount.lean` (S5): the price of the event `CoverageHit`: the disclosures of a
   stream of landings (`disclosed`), the covered landings (`Covered`, `coveredCount`) and their
