@@ -13,7 +13,7 @@ ATTEMPTS = 2**32          # attempts per randomizer or WOTS+C search
 STANDARD, AUTOMATED = 10, 20    # the two pruning profiles: the signer keeps the first 2^10 leaves of the top tree, or all 2^20
 SIG = N + K * (A + 1) * N + sum(4 + V * N + h * N for h in LAYERS)
 TAG = b"leanSPHINCS"
-CONTEXT = b"leanSPHINCS:5+5+20"    # 18 bytes: the parameter set
+CONTEXT = b"leanSPHINCS:160-v1"    # 18 bytes: the parameter set
 FRAME = b"\x00\x12" + CONTEXT   # FIPS 205's framing of a message under a context: 0x00 || len(CONTEXT) || CONTEXT
 
 # Address types. 0 to 6 are FIPS 205's.

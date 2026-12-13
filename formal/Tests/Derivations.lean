@@ -149,10 +149,10 @@ def stepInput : HashInput :=
 
 /-! ## The message's context and the two inputs without an address -/
 
-#guard messageContext = "leanSPHINCS:5+5+20".toUTF8.toList
+#guard messageContext = "leanSPHINCS:160-v1".toUTF8.toList
 
 #guard messageContext = hex
-    "6c65616e535048494e43533a352b352b3230"
+    "6c65616e535048494e43533a3136302d7631"
 
 #guard messageContext.length = 18 ∧ messageContext.take 11 = seedTag
 
@@ -174,7 +174,7 @@ def message : Message :=
 
 -- `M′ = 00 ‖ 12 ‖ ctx ‖ m`, 60 bytes.
 #guard framedMessage message = hex (
-    "00126c65616e535048494e43533a352b352b3230a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babb" ++
+    "00126c65616e535048494e43533a3136302d7631a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babb" ++
     "bcbdbebfc0c1c2c3c4c5c6c7")
 
 -- The digest's input `R ‖ P ‖ root ‖ M′`: 120 bytes, one block, the message from byte 80.
@@ -182,7 +182,7 @@ def digestInput : HashInput := messageDigestInput parameter root message randomn
 
 #guard digestInput = hex (
     "404142434445464748494a4b4c4d4e4f50515253000102030405060708090a0b0c0d0e0f101112132021222324252627" ++
-    "28292a2b2c2d2e2f3031323300126c65616e535048494e43533a352b352b3230a0a1a2a3a4a5a6a7a8a9aaabacadaeaf" ++
+    "28292a2b2c2d2e2f3031323300126c65616e535048494e43533a3136302d7631a0a1a2a3a4a5a6a7a8a9aaabacadaeaf" ++
     "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7")
 
 #guard digestInput.length = 120 ∧ digestInput.drop 80 = bytesLE 40 message
@@ -192,17 +192,17 @@ def randomizerInput : HashInput := randomizerHashInput prf parameter message
 
 #guard randomizerInput = hex (
     "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f000102030405060708090a0b0c0d0e0f" ++
-    "1011121300126c65616e535048494e43533a352b352b3230a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7" ++
+    "1011121300126c65616e535048494e43533a3136302d7631a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7" ++
     "b8b9babbbcbdbebfc0c1c2c3c4c5c6c7")
 
 #guard randomizerInput.length = 112
 
 -- Their Keccak-256 digests; `R0` is the first 20 bytes of the second.
 #guard digestBytes (keccak256 digestInput) =
-  hex "96011331cba9764db96fd19177fd91c7cdd754cc405d80c209885c5bcc6d8905"
+  hex "904acdeaf1d1f90929ffac9683c71399ab9d4f18dd9c19cad18669fb527bee2d"
 
 #guard digestBytes (keccak256 randomizerInput) =
-  hex "98855496ba7e2c38212b7ea3304a2f0721112c6f8568342269f54b1523515d50"
+  hex "afbddefcf2ad06f8abd15fc870fd60f5ba8d09c427433cc0055095b34c3a110f"
 
 /-! ## The other tweakable hashes
 
@@ -313,19 +313,19 @@ def encodingDigits : List ℕ :=
 /-! ## The fields of the digest -/
 
 /-- The digest of `digestInput`: the first 27 bytes of its Keccak-256 digest,
-`96011331cba9764db96fd19177fd91c7cdd754cc405d 80c20988 5c`. -/
+`904acdeaf1d1f90929ffac9683c71399ab9d4f18dd9c 19cad186 69`. -/
 def digest : MessageDigest := truncateMessageDigest fun _ ↦ reading digestInput
 
 -- The 17 FORS leaf indices: 10 bits each of the first 22 bytes, most significant bit first.
 #guard (List.ofFn (Concrete.digestLeaves digest)).map (·.val) =
-  [600, 17, 204, 459, 677, 868, 878, 367, 838, 279, 511, 401, 799, 221, 469, 204, 257]
+  [577, 172, 890, 753, 839, 912, 586, 511, 690, 360, 241, 787, 614, 697, 851, 792, 886]
 
--- The tree of the bottom layer is bytes 22 to 25, `0x80c20988 mod 2^25`; its leaf is byte 26,
--- `0x5c mod 2^5`.
-#guard Concrete.digestTree digest = 0xc20988
+-- The tree of the bottom layer is bytes 22 to 25, `0x19cad186 mod 2^25`; its leaf is byte 26,
+-- `0x69 mod 2^5`.
+#guard Concrete.digestTree digest = 0x1cad186
 
-#guard Concrete.digestKeypair digest = 28
+#guard Concrete.digestKeypair digest = 9
 
-#guard (Concrete.digestIndex digest).val = 0xc20988 * 32 + 28
+#guard (Concrete.digestIndex digest).val = 0x1cad186 * 32 + 9
 
 end Tests.Derivations

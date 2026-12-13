@@ -418,9 +418,9 @@ def tweakableHashInput (parameter : PublicParameter) (domain : HashDomain)
 context. -/
 def seedTag : HashInput := [108, 101, 97, 110, 83, 80, 72, 73, 78, 67, 83]
 
-/-- The context of a message: the 18 ASCII bytes of `leanSPHINCS:5+5+20`. -/
+/-- The context of a message: the 18 ASCII bytes of `leanSPHINCS:160-v1`. -/
 def messageContext : HashInput :=
-  seedTag ++ [58, 53, 43, 53, 43, 50, 48]
+  seedTag ++ [58, 49, 54, 48, 45, 118, 49]
 
 /-- `M' = 0x00 ‖ 0x12 ‖ ctx ‖ m`, FIPS 205's framing of the message under the context:
 2 + 18 + 40 = 60 bytes. -/

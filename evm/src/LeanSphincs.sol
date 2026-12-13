@@ -633,7 +633,7 @@ contract LeanSphincs {
             mstore(0x00, calldataload(p))
             mstore(0x14, P)
             mstore(0x28, root)
-            mstore(0x3c, 0x126c65616e535048494e43533a352b352b3230000000000000000000000000)
+            mstore(0x3c, 0x126c65616e535048494e43533a3136302d7631000000000000000000000000)
             mstore(0x50, m0)
             mstore(0x70, m1)
             let d0 := keccak256(0, 0x78)

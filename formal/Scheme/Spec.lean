@@ -63,7 +63,7 @@ def Profile.limit : Profile → ℕ
 
 def TAG : Bytes := "leanSPHINCS".toUTF8.toList
 /-- The context of a message, 18 bytes: the parameter set. -/
-def CONTEXT : Bytes := "leanSPHINCS:5+5+20".toUTF8.toList
+def CONTEXT : Bytes := "leanSPHINCS:160-v1".toUTF8.toList
 /-- FIPS 205's framing of a message under a context: `0x00 ‖ len(CONTEXT) ‖ CONTEXT`. -/
 def FRAME : Bytes := [0x00, 0x12] ++ CONTEXT
 
