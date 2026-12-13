@@ -12,9 +12,9 @@ divided by `√(|DecomposedTable| · |Coins|)`. The average of the game's law ov
 tables (the honest tables, `Quantum/HiddenCells.lean`) is bounded by the average, over the
 decomposed tables and the coins, of the laws at the coins that are not clean or not admissible
 and of the ideal laws of the admissible coins, plus the counted term
-`2 √(N² ((K + 1) 2^-422 + 2^-55 + 2^-256))` (`rpow_inv_two_avg_gameLaw_le`). The two averages on
-the right are the quantities the remaining slices count: the bad fraction of the coins, and
-the ideal game's forgery probability.
+`2 √(N² ((K + 1) 2^-422 + 10 · 2^-144 + 2^-256))` (`rpow_inv_two_avg_gameLaw_le`). The two
+averages on the right are the quantities the remaining slices count: the bad fraction of the
+coins, and the ideal game's forgery probability.
 
 Status: no security theorem is proved here.
 -/
@@ -47,7 +47,7 @@ theorem rpow_inv_two_avg_gameLaw_le {num_signatures : ℕ}
           idealLaw θ₀.2.1 θ₀.2.2 A coins (emptyHardwiredCells RateBits CapacityBits) {true}
           else 0)) / (Fintype.card DecomposedTable * Fintype.card Coins)) ^ (2⁻¹ : ℝ) +
       2 * (N * (N * ((K + 1) * ((2 : ℝ≥0∞) ^ 422)⁻¹ +
-        (((2 : ℝ≥0∞) ^ 55)⁻¹ + ((2 : ℝ≥0∞) ^ 256)⁻¹)))) ^ (2⁻¹ : ℝ) := by
+        (10 * ((2 : ℝ≥0∞) ^ 144)⁻¹ + ((2 : ℝ≥0∞) ^ 256)⁻¹)))) ^ (2⁻¹ : ℝ) := by
   have h := rpow_inv_two_card_nsmul_sum_gameLaw_le_numeric A K hsign hN
   have hC0 : (Fintype.card Coins : ℝ≥0∞) ≠ 0 := Nat.cast_ne_zero.2 Fintype.card_ne_zero
   have hCtop : (Fintype.card Coins : ℝ≥0∞) ≠ ⊤ := ENNReal.natCast_ne_top _
@@ -70,10 +70,10 @@ theorem rpow_inv_two_avg_gameLaw_le {num_signatures : ℕ}
     rw [← ENNReal.div_rpow_of_nonneg _ _ (by norm_num), nsmul_eq_mul,
       mul_comm (Fintype.card DecomposedTable : ℝ≥0∞), ENNReal.mul_div_mul_left _ _ hC0 hCtop]
   have hT : 2 * (Fintype.card DecomposedTable * (Fintype.card Coins * (N * (N *
-        ((K + 1) * ((2 : ℝ≥0∞) ^ 422)⁻¹ + (((2 : ℝ≥0∞) ^ 55)⁻¹ + ((2 : ℝ≥0∞) ^ 256)⁻¹)))))) ^
+        ((K + 1) * ((2 : ℝ≥0∞) ^ 422)⁻¹ + (10 * ((2 : ℝ≥0∞) ^ 144)⁻¹ + ((2 : ℝ≥0∞) ^ 256)⁻¹)))))) ^
           (2⁻¹ : ℝ) / ((Fintype.card DecomposedTable : ℝ≥0∞) * Fintype.card Coins) ^ (2⁻¹ : ℝ) =
       2 * (N * (N * ((K + 1) * ((2 : ℝ≥0∞) ^ 422)⁻¹ +
-        (((2 : ℝ≥0∞) ^ 55)⁻¹ + ((2 : ℝ≥0∞) ^ 256)⁻¹)))) ^ (2⁻¹ : ℝ) := by
+        (10 * ((2 : ℝ≥0∞) ^ 144)⁻¹ + ((2 : ℝ≥0∞) ^ 256)⁻¹)))) ^ (2⁻¹ : ℝ) := by
     rw [mul_div_assoc, ← mul_assoc, ENNReal.mul_rpow_of_nonneg _ _ (by norm_num),
       ENNReal.mul_div_right_comm, ENNReal.div_self hR0 hRtop, one_mul]
   rw [ENNReal.add_div, hL, ← ENNReal.div_rpow_of_nonneg _ _ (by norm_num), hT] at key

@@ -15,14 +15,17 @@ coins, summed over the decomposed tables and the calls. The honest indices are t
 every seed (`honestIndices_seed`: the honest queries are the same once their seeds are
 stripped, and the indices of a seed derivation do not read its seed), so admissible coins have
 distinct indices at the seed `0`; summed over the seeds, the head weights of the admissible
-coins are bounded through the free head weight (`sum_headWeight_admissible_le`), and summed
-over the coins through the head rate and the coins with distinct indices failing the non-head
-condition (`sum_freeHeadWeight_nodup_le`, `Quantum/HeadSources.lean`). This replaces the head
-term of the hybrid by `|MasterSeed| · (headRate · |Coins| + bad π) + |Coins|` per inner
-permutation and call (`sum_headWeight_decomposedTable_le_headRate`,
-`rpow_inv_two_card_nsmul_sum_gameLaw_le_headRate`), and with the count of
-`Quantum/HeadBadFraction.lean` by `|MasterSeed| · |Coins| · (headRate + honestRoundBound /
-2^(8 · hashBytes)) + |Coins|` (`rpow_inv_two_card_nsmul_sum_gameLaw_le_headRate'`).
+coins are bounded through the free head weight (`sum_headWeight_admissible_le`). The non-head
+condition is part of admissibility and, like the distinct indices, the same at every seed, so
+the restriction survives the sum over the seeds: summed over the coins, only the coins with
+distinct indices satisfying the non-head condition are charged, through the head rate
+(`sum_freeHeadWeight_nodup_le`, `Quantum/HeadSources.lean`). The coins failing the non-head
+condition are not admissible; their fraction is counted once, as a bad fraction of the
+hybrid, in `Quantum/AdmissibleFraction.lean`, and not once per call. This replaces the head
+term of the hybrid by `|MasterSeed| · headRate · |Coins| + |Coins|` per inner permutation and
+call (`sum_headWeight_decomposedTable_le_headRate`,
+`rpow_inv_two_card_nsmul_sum_gameLaw_le_headRate`, and in closed form
+`rpow_inv_two_card_nsmul_sum_gameLaw_le_headRate'`).
 
 Status: no security theorem is proved here.
 -/
@@ -122,54 +125,51 @@ variable (π : Equiv.Perm SpongeState) (A : SchemeAdversary)
 
 open scoped Classical in
 /-- **The head weights of the admissible coins summed over the seeds**: at most `|MasterSeed|`
-times the free head weight plus one, at the coins with distinct indices. -/
+times the free head weight plus one, at the coins with distinct indices that satisfy the
+non-head condition. Both conditions are the same at every seed, so the restriction to
+admissible coins survives the sum over the seeds. -/
 theorem sum_headWeight_admissible_le (coins : Coins) (K j : ℕ) :
     ∑ seed, (if Admissible π seed coins K then headWeight π seed coins A j else 0) ≤
-      if IndicesNodup 0 coins then
+      if IndicesNodup 0 coins ∧ GoodNonHeads π coins then
         Fintype.card MasterSeed * freeHeadWeight π coins A j + 1 else 0 := by
-  by_cases hnodup : IndicesNodup 0 coins
-  · simp only [hnodup, ↓reduceIte]
+  by_cases hgood : IndicesNodup 0 coins ∧ GoodNonHeads π coins
+  · simp only [hgood, and_self, ↓reduceIte]
     refine (Finset.sum_le_sum fun seed _ ↦ ?_).trans (sum_headWeight_le_free π coins A j)
     split_ifs
     · exact le_rfl
     · exact zero_le
-  · simp only [hnodup, ↓reduceIte]
+  · rw [ite_eq_right hgood]
     refine le_of_eq (Finset.sum_eq_zero fun seed _ ↦ ?_)
     rw [ite_eq_right_iff]
     intro hadm
-    exact absurd ((indicesNodup_seed coins seed 0).1 hadm.2.1) hnodup
+    exact absurd ⟨(indicesNodup_seed coins seed 0).1 hadm.2.1, hadm.2.2.2⟩ hgood
 
 open scoped Classical in
-/-- **The free head weights at the coins with distinct indices, summed over the coins**: at
-most `|MasterSeed|` times the head rate per coin plus the coins with distinct indices failing
-the non-head condition, plus one per coin. -/
+/-- **The free head weights at the good coins, summed over the coins**: at most `|MasterSeed|`
+times the head rate per coin, plus one per coin. At a coin satisfying the non-head condition
+the free head weight is at most the sourced one (`freeHeadWeight_le_sourced`), so no coin is
+charged its whole weight: the coins failing the non-head condition are not admissible, and
+`Quantum/AdmissibleFraction.lean` counts them once, outside the calls. -/
 theorem sum_freeHeadWeight_nodup_le (j : ℕ) :
-    ∑ coins, (if IndicesNodup 0 coins then
+    ∑ coins, (if IndicesNodup 0 coins ∧ GoodNonHeads π coins then
         Fintype.card MasterSeed * freeHeadWeight π coins A j + 1 else 0) ≤
-      Fintype.card MasterSeed * (headRate * Fintype.card Coins +
-        #(univ.filter fun coins ↦ IndicesNodup 0 coins ∧ ¬ GoodNonHeads π coins)) +
-        Fintype.card Coins := by
-  calc ∑ coins, (if IndicesNodup 0 coins then
+      Fintype.card MasterSeed * (headRate * Fintype.card Coins) + Fintype.card Coins := by
+  calc ∑ coins, (if IndicesNodup 0 coins ∧ GoodNonHeads π coins then
           Fintype.card MasterSeed * freeHeadWeight π coins A j + 1 else 0)
-      ≤ ∑ coins, (Fintype.card MasterSeed * (sourcedHeadWeight π A coins j +
-          if IndicesNodup 0 coins ∧ ¬ GoodNonHeads π coins then 1 else 0) + 1) := by
+      ≤ ∑ coins, (Fintype.card MasterSeed * sourcedHeadWeight π A coins j + 1) := by
         refine Finset.sum_le_sum fun coins _ ↦ ?_
-        by_cases hnodup : IndicesNodup 0 coins
-        · simp only [hnodup, ↓reduceIte, true_and]
+        by_cases hgood : IndicesNodup 0 coins ∧ GoodNonHeads π coins
+        · rw [ite_eq_left hgood]
           refine add_le_add (mul_le_mul' le_rfl ?_) le_rfl
-          refine (freeHeadWeight_le_sourced π A coins j).trans (add_le_add le_rfl ?_)
-          split_ifs <;> exact le_rfl
-        · simp only [hnodup, ↓reduceIte]
+          refine (freeHeadWeight_le_sourced π A coins j).trans_eq ?_
+          rw [ite_eq_left hgood.2, add_zero]
+        · rw [ite_eq_right hgood]
           exact zero_le
-    _ = Fintype.card MasterSeed * (∑ coins, sourcedHeadWeight π A coins j +
-          ∑ coins, if IndicesNodup 0 coins ∧ ¬ GoodNonHeads π coins then (1 : ℝ≥0∞) else 0) +
+    _ = Fintype.card MasterSeed * ∑ coins, sourcedHeadWeight π A coins j +
           Fintype.card Coins := by
-        rw [Finset.sum_add_distrib, ← Finset.mul_sum, Finset.sum_add_distrib, Finset.sum_const,
-          Finset.card_univ, nsmul_eq_mul, mul_one]
-    _ ≤ _ := by
-        refine add_le_add (mul_le_mul' le_rfl
-          (add_le_add (sum_sourcedHeadWeight_le π A j) (le_of_eq ?_))) le_rfl
-        rw [Finset.sum_boole]
+        rw [Finset.sum_add_distrib, ← Finset.mul_sum, Finset.sum_const, Finset.card_univ,
+          nsmul_eq_mul, mul_one]
+    _ ≤ _ := add_le_add (mul_le_mul' le_rfl (sum_sourcedHeadWeight_le π A j)) le_rfl
 
 end SufCma
 
@@ -186,9 +186,8 @@ theorem sum_headWeight_decomposedTable_le_headRate (N : ℕ) :
     ∑ θ₀ : DecomposedTable, ∑ coins, ∑ j ∈ range N,
         (if Admissible θ₀.2.1 θ₀.2.2 coins K then headWeight θ₀.2.1 θ₀.2.2 coins A j else 0) ≤
       Fintype.card (SpongeKeys RateBits CapacityBits) *
-        ∑ π : Equiv.Perm SpongeState, ∑ _j ∈ range N,
-          (Fintype.card MasterSeed * (headRate * Fintype.card Coins +
-            #(univ.filter fun coins ↦ IndicesNodup 0 coins ∧ ¬ GoodNonHeads π coins)) +
+        ∑ _π : Equiv.Perm SpongeState, ∑ _j ∈ range N,
+          (Fintype.card MasterSeed * (headRate * Fintype.card Coins) +
             Fintype.card Coins) := by
   have e1 : ∑ θ₀ : DecomposedTable, ∑ coins, ∑ j ∈ range N,
       (if Admissible θ₀.2.1 θ₀.2.2 coins K then headWeight θ₀.2.1 θ₀.2.2 coins A j else 0) =
@@ -207,8 +206,7 @@ theorem sum_headWeight_decomposedTable_le_headRate (N : ℕ) :
         ∑ coins, ∑ j ∈ range N,
           (if Admissible tail.1 tail.2 coins K then headWeight tail.1 tail.2 coins A j else 0)
       ≤ ∑ _keys : SpongeKeys RateBits CapacityBits, ∑ π : Equiv.Perm SpongeState,
-          ∑ _j ∈ range N, (Fintype.card MasterSeed * (headRate * Fintype.card Coins +
-            #(univ.filter fun coins ↦ IndicesNodup 0 coins ∧ ¬ GoodNonHeads π coins)) +
+          ∑ _j ∈ range N, (Fintype.card MasterSeed * (headRate * Fintype.card Coins) +
             Fintype.card Coins) := by
         refine Finset.sum_le_sum fun keys _ ↦ ?_
         rw [e2 keys]
@@ -245,9 +243,8 @@ theorem rpow_inv_two_card_nsmul_sum_gameLaw_le_headRate {num_signatures : ℕ}
           else 0)) ^ (2⁻¹ : ℝ) +
       2 * (N * (Fintype.card DecomposedTable * (N * (sourceRate K * Fintype.card Coins)) +
         Fintype.card (SpongeKeys RateBits CapacityBits) *
-          ∑ π : Equiv.Perm SpongeState, ∑ _j ∈ range N,
-            (Fintype.card MasterSeed * (headRate * Fintype.card Coins +
-              #(univ.filter fun coins ↦ IndicesNodup 0 coins ∧ ¬ GoodNonHeads π coins)) +
+          ∑ _π : Equiv.Perm SpongeState, ∑ _j ∈ range N,
+            (Fintype.card MasterSeed * (headRate * Fintype.card Coins) +
               Fintype.card Coins))) ^ (2⁻¹ : ℝ) :=
   (rpow_inv_two_card_nsmul_sum_gameLaw_le A hsign K hN).trans
     (add_le_add le_rfl (mul_le_mul' le_rfl (ENNReal.rpow_le_rpow
@@ -256,8 +253,7 @@ theorem rpow_inv_two_card_nsmul_sum_gameLaw_le_headRate {num_signatures : ℕ}
 
 open scoped Classical in
 /-- **The hybrid over the decomposed tables, the head term in closed form**: per inner
-permutation and call, `|MasterSeed| · |Coins| · (headRate + honestRoundBound / 2^(8 ·
-hashBytes)) + |Coins|`. -/
+permutation and call, `|MasterSeed| · |Coins| · headRate + |Coins|`. -/
 theorem rpow_inv_two_card_nsmul_sum_gameLaw_le_headRate' {num_signatures : ℕ}
     (hsign : ∀ pk, SigningRequestsAtMost (A pk) num_signatures) {N : ℕ}
     (hN : ∀ (π : Equiv.Perm SpongeState) (seed : MasterSeed) (coins : Coins),
@@ -271,14 +267,9 @@ theorem rpow_inv_two_card_nsmul_sum_gameLaw_le_headRate' {num_signatures : ℕ}
           else 0)) ^ (2⁻¹ : ℝ) +
       2 * (N * (Fintype.card DecomposedTable * (N * (sourceRate K * Fintype.card Coins)) +
         Fintype.card (SpongeKeys RateBits CapacityBits) * (Fintype.card (Equiv.Perm SpongeState) *
-          (N * (Fintype.card MasterSeed * (headRate * Fintype.card Coins + Fintype.card Coins *
-            (honestRoundBound * ((2 : ℝ≥0∞) ^ (8 * hashBytes))⁻¹)) +
+          (N * (Fintype.card MasterSeed * (headRate * Fintype.card Coins) +
             Fintype.card Coins))))) ^ (2⁻¹ : ℝ) := by
-  refine (rpow_inv_two_card_nsmul_sum_gameLaw_le_headRate A K hsign hN).trans
-    (add_le_add le_rfl (mul_le_mul' le_rfl (ENNReal.rpow_le_rpow
-      (mul_le_mul' le_rfl (add_le_add le_rfl (mul_le_mul' le_rfl ?_))) (by norm_num))))
-  refine (Finset.sum_le_sum fun π _ ↦ Finset.sum_le_sum fun _j _ ↦ add_le_add (mul_le_mul' le_rfl
-    (add_le_add le_rfl (fraction_not_goodNonHeads_le π))) le_rfl).trans_eq ?_
+  refine (rpow_inv_two_card_nsmul_sum_gameLaw_le_headRate A K hsign hN).trans_eq ?_
   simp only [Finset.sum_const, Finset.card_range, Finset.card_univ, nsmul_eq_mul]
 
 end SufCma

@@ -13,7 +13,7 @@ the table-level hybrid. The source rate of the sector weights
 `Quantum/CellSources.lean`) is at most `(K + 1) · 2^-422` under `honestRoundBound ≤ 2^88`
 (`sourceRate_le`), and with the head term of `Quantum/HeadNumbers.lean` the hybrid reads
 `√(|Coins| Σ_θ gameLaw) ≤ √(bad laws + ideal laws) + 2 √(|DecomposedTable| · |Coins| · N² ·
-((K + 1) 2^-422 + 2^-55 + 2^-256))` (`rpow_inv_two_card_nsmul_sum_gameLaw_le_numeric`; the
+((K + 1) 2^-422 + 10 · 2^-144 + 2^-256))` (`rpow_inv_two_card_nsmul_sum_gameLaw_le_numeric`; the
 `N²` is the Cauchy-Schwarz factor `N` times the `N` calls). What
 the right-hand side still holds uncounted: the laws at the coins that are not clean or not
 admissible, and the ideal laws of the admissible coins.
@@ -74,7 +74,7 @@ variable (A : SchemeAdversary) (K : ℕ)
 
 open scoped Classical in
 /-- **The hybrid over the decomposed tables at Keccak's sizes**: the counted terms are
-`|DecomposedTable| · |Coins| · N² · ((K + 1) 2^-422 + 2^-55 + 2^-256)`. -/
+`|DecomposedTable| · |Coins| · N² · ((K + 1) 2^-422 + 10 · 2^-144 + 2^-256)`. -/
 theorem rpow_inv_two_card_nsmul_sum_gameLaw_le_numeric {num_signatures : ℕ}
     (hsign : ∀ pk, SigningRequestsAtMost (A pk) num_signatures) {N : ℕ}
     (hN : ∀ (π : Equiv.Perm SpongeState) (seed : MasterSeed) (coins : Coins),
@@ -88,14 +88,14 @@ theorem rpow_inv_two_card_nsmul_sum_gameLaw_le_numeric {num_signatures : ℕ}
           else 0)) ^ (2⁻¹ : ℝ) +
       2 * (Fintype.card DecomposedTable * (Fintype.card Coins * (N * (N *
         ((K + 1) * ((2 : ℝ≥0∞) ^ 422)⁻¹ +
-          (((2 : ℝ≥0∞) ^ 55)⁻¹ + ((2 : ℝ≥0∞) ^ 256)⁻¹)))))) ^ (2⁻¹ : ℝ) := by
+          (10 * ((2 : ℝ≥0∞) ^ 144)⁻¹ + ((2 : ℝ≥0∞) ^ 256)⁻¹)))))) ^ (2⁻¹ : ℝ) := by
   refine (rpow_inv_two_card_nsmul_sum_gameLaw_le_headNumeric A K hsign hN).trans
     (add_le_add le_rfl (mul_le_mul' le_rfl (ENNReal.rpow_le_rpow ?_ (by norm_num))))
   calc (N : ℝ≥0∞) * (Fintype.card DecomposedTable * (N * (sourceRate K * Fintype.card Coins)) +
         Fintype.card DecomposedTable * (Fintype.card Coins *
-          (N * (((2 : ℝ≥0∞) ^ 55)⁻¹ + ((2 : ℝ≥0∞) ^ 256)⁻¹))))
+          (N * (10 * ((2 : ℝ≥0∞) ^ 144)⁻¹ + ((2 : ℝ≥0∞) ^ 256)⁻¹))))
       = Fintype.card DecomposedTable * (Fintype.card Coins * (N * (N *
-          (sourceRate K + (((2 : ℝ≥0∞) ^ 55)⁻¹ + ((2 : ℝ≥0∞) ^ 256)⁻¹))))) := by ring
+          (sourceRate K + (10 * ((2 : ℝ≥0∞) ^ 144)⁻¹ + ((2 : ℝ≥0∞) ^ 256)⁻¹))))) := by ring
     _ ≤ _ := mul_le_mul' le_rfl (mul_le_mul' le_rfl (mul_le_mul' le_rfl (mul_le_mul' le_rfl
           (add_le_add (sourceRate_le K) le_rfl))))
 

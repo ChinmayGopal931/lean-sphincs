@@ -225,7 +225,7 @@ theorem rpow_inv_two_avg_gameLaw_le_counted {num_signatures : ℕ}
         (((2 : ℝ≥0∞) ^ 55)⁻¹ + ((2 : ℝ≥0∞) ^ 1177 * (((2 : ℝ≥0∞) ^ 575) ^ (K + 1))⁻¹ +
           ((2 : ℝ≥0∞) ^ 56)⁻¹))) ^ (2⁻¹ : ℝ) +
       2 * (N * (N * ((K + 1) * ((2 : ℝ≥0∞) ^ 422)⁻¹ +
-        (((2 : ℝ≥0∞) ^ 55)⁻¹ + ((2 : ℝ≥0∞) ^ 256)⁻¹)))) ^ (2⁻¹ : ℝ) := by
+        (10 * ((2 : ℝ≥0∞) ^ 144)⁻¹ + ((2 : ℝ≥0∞) ^ 256)⁻¹)))) ^ (2⁻¹ : ℝ) := by
   refine (rpow_inv_two_avg_gameLaw_le A K hsign hN).trans
     (add_le_add (ENNReal.rpow_le_rpow ?_ (by norm_num)) le_rfl)
   set D : ℝ≥0∞ := Fintype.card DecomposedTable * Fintype.card Coins with hD

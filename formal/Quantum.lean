@@ -858,28 +858,28 @@ with the deferred read-mass bound of §3.6.
 * `Quantum/HeadAssembly.lean` (S3, towards the payload-keyed head cells): the head weights in
   the table-level hybrid: the honest indices are the same at every seed (`honestIndices_seed`,
   `indicesNodup_seed`), so the head weights of the admissible coins summed over the seeds are
-  bounded through the free head weight at the coins with distinct indices
-  (`sum_headWeight_admissible_le`), and summed over the coins through the head rate and the
-  non-head count (`sum_freeHeadWeight_nodup_le`, `sum_headWeight_decomposedTable_le_headRate`);
-  the hybrid of `Quantum/TableHeads.lean` with the head term `|MasterSeed| · (headRate · |Coins|
-  + bad π) + |Coins|` per inner permutation and call
-  (`rpow_inv_two_card_nsmul_sum_gameLaw_le_headRate`), and in closed form `|MasterSeed| ·
-  |Coins| · (headRate + honestRoundBound / 2^(8 · hashBytes)) + |Coins|`
-  (`rpow_inv_two_card_nsmul_sum_gameLaw_le_headRate'`).
+  bounded through the free head weight at the coins with distinct indices satisfying the
+  non-head condition, both conditions being the same at every seed
+  (`sum_headWeight_admissible_le`), and summed over the coins through the head rate alone
+  (`sum_freeHeadWeight_nodup_le`, `sum_headWeight_decomposedTable_le_headRate`): the coins
+  failing the non-head condition are not admissible and are not charged per call; the hybrid
+  of `Quantum/TableHeads.lean` with the head term `|MasterSeed| · headRate · |Coins| + |Coins|`
+  per inner permutation and call (`rpow_inv_two_card_nsmul_sum_gameLaw_le_headRate`,
+  `rpow_inv_two_card_nsmul_sum_gameLaw_le_headRate'`).
 * `Quantum/HeadNumbers.lean` (S3, towards the payload-keyed head cells): the head term at
-  Keccak's sizes: the head rate is `10 · 2^-144` (`headRate_eq`), with the non-head fraction
-  under `honestRoundBound ≤ 2^88` at most `2^-55` (`headRate_add_nonHead_le`), so the hybrid
-  carries the head term `|DecomposedTable| · |Coins| · N · (2^-55 + 2^-256)`
+  Keccak's sizes: the head rate is `10 · 2^-144` (`headRate_eq`), so the hybrid carries the
+  head term `|DecomposedTable| · |Coins| · N · (10 · 2^-144 + 2^-256)`
   (`rpow_inv_two_card_nsmul_sum_gameLaw_le_headNumeric`).
 * `Quantum/HybridNumbers.lean` (S3): the table-level hybrid at Keccak's sizes: the source rate
   of the sector weights is at most `(K + 1) · 2^-422` (`sourceRate_le`), so the counted terms
-  of the hybrid are `|DecomposedTable| · |Coins| · N² · ((K + 1) 2^-422 + 2^-55 + 2^-256)`
+  of the hybrid are `|DecomposedTable| · |Coins| · N² · ((K + 1) 2^-422 + 10 · 2^-144 +
+  2^-256)`
   (`rpow_inv_two_card_nsmul_sum_gameLaw_le_numeric`); uncounted remain the laws at the coins
   that are not clean or not admissible and the ideal laws of the admissible coins.
 * `Quantum/HybridAverage.lean` (S3): the hybrid as an average: the average game law over the
   decomposed tables is at most the average, over the decomposed tables and the coins, of the
   laws at the coins that are not clean or not admissible and of the ideal laws of the
-  admissible coins, plus `2 √(N² ((K + 1) 2^-422 + 2^-55 + 2^-256))`
+  admissible coins, plus `2 √(N² ((K + 1) 2^-422 + 10 · 2^-144 + 2^-256))`
   (`rpow_inv_two_avg_gameLaw_le`).
 * `Quantum/SqueezeSeparation.lean` (S3, towards the bad fractions): two of the three parts of
   the separation condition: a squeeze slot has the fields of a `KeygenDomain`, the first
