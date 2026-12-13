@@ -11,7 +11,7 @@ A stateless hash-based signature scheme for Ethereum, with a Lean 4 proof of its
 | ---------------- | ---------------------------------------------------------------------- |
 | Construction     | FORS `k=17, a=10` · hypertree `h=20+5+5` · WOTS+C `v=40, w=16, T=375`  |
 | Security         | 159-bit SUF-CMA (single-user), classical random permutation model      |
-| Signing limits   | 129,725 (standard) / 33,935,679 (automated) signing requests per key   |
+| Signing limits   | 130,642 (standard) / 33,965,736 (automated) signing requests per key   |
 | Signature        | 6,772 B                                                                |
 | Keys             | 40 B public key, 32 B secret seed                                      |
 | Message          | 40 B                                                                   |

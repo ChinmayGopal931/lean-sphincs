@@ -13,9 +13,9 @@ that are not charged, at most `2 · 2^70 / 2^256`.
 The active lifetimes (`Proof/LifetimesH30.lean`) use the unified Monotone-Poissonization + Cell-Thinning +
 Bellman route (`UnifiedCert`, `Checkers/Unified.lean`):
 - `det_bitsUnifiedFull`: a single unified certificate covering the entire range `1 ≤ x < 2^(D - 1)`
-  (used for `r = 30`, 33,935,679 signatures);
+  (used for `r = 30`, 33,965,736 signatures);
 - `det_bitsUnified`: a unified certificate covering `1 ≤ x ≤ cert.qCut` paired with a chain of covers
-  checked with cushion 1 for `cert.qCut + 1 ≤ x < 2^(D - 1)` (used for `r = 20`, 129,725 signatures, with one
+  checked with cushion 1 for `cert.qCut + 1 ≤ x < 2^(D - 1)` (used for `r = 20`, 130,642 signatures, with one
   heavy cover). -/
 
 open OracleComp OracleSpec ENNReal

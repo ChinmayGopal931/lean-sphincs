@@ -142,6 +142,18 @@ def cellMeanHi (D H b k a var : ℕ) (env : PoisEnvCert) (c : UCell) : ℚ :=
     (c.2.2.2.1 : ℚ) * varM1Hi D H k a var 7 + (c.2.2.2.2 : ℚ) * varM1Hi D H k a var 8 +
     ((2 ^ b - cellSumQ c : ℕ) : ℚ) * sm
 
+/-- Conditional mean upper bound with optional 5-cap (`isCap5 = true` replaces `n ∈ {6, 7, 8}` means by `yMMax 5`). -/
+def cellMeanHiCap5 (D H b k a var : ℕ) (isCap5 : Bool) (env : PoisEnvCert) (c : UCell) : ℚ :=
+  let sm := ((List.range (smCutQ c)).map fun n => (env.pW.getD n 0 / envPSmLo env c) * varM1Hi D H k a var n).sum
+  let cap := isCap5 && decide (var = 0)
+  let m6 := if cap then yMMax D H k a 5 else varM1Hi D H k a var 6
+  let m7 := if cap then yMMax D H k a 5 else varM1Hi D H k a var 7
+  let m8 := if cap then yMMax D H k a 5 else varM1Hi D H k a var 8
+  (n4OfQ c : ℚ) * varM1Hi D H k a var 4 +
+    (c.2.1 : ℚ) * varM1Hi D H k a var 5 + (c.2.2.1 : ℚ) * m6 +
+    (c.2.2.2.1 : ℚ) * m7 + (c.2.2.2.2 : ℚ) * m8 +
+    ((2 ^ b - cellSumQ c : ℕ) : ℚ) * sm
+
 def cellMeanLo (D H b k a var : ℕ) (env : PoisEnvCert) (c : UCell) : ℚ :=
   let sm := ((List.range (smCutQ c)).map fun n => (env.pWLo.getD n 0 / envPSmHi env c) * varM1Lo D H k a var n).sum
   (n4OfQ c : ℚ) * varM1Lo D H k a var 4 +
@@ -223,11 +235,11 @@ def checkPoisEnv (D H b k a N : ℕ) (env : PoisEnvCert) : Bool :=
   decide (0 ≤ env.restC) &&
   decide (env.meanCTot - cellsMeanCLo ≤ env.restC)
 
-/-- Witness for a single-cell hinge `E[(Y - thr)_+]` or tail probability `Pr[Y > thr]` bound.
-- `mode = 0`: trivial bound (`cellMeanHi` for hinge, `1` for prob)
-- `mode = 1`: positive-tail Chernoff (`t > 0`), using `ClassLaw (T = 4)` on `n ∈ 5..8` when `var = 0`, quadratic MGF otherwise
-- `mode = 2`: negative-tail Chernoff (`t > 0`, hinge only), using `avgN_classLaw_antitone (T = 4)` on `n ∈ 5..8` when `var = 0` -/
-structure ChernoffCert where
+/-- Leaf witness for a single-cell hinge `E[(Y - thr)_+]` or tail probability `Pr[Y > thr]` bound.
+- `mode = 0`: trivial bound (`cellMeanHiCap5` for hinge, `1` for prob)
+- `mode = 1`: positive-tail Chernoff (`t > 0`), using `ClassLaw (T = 4)` on `n ∈ 4..8` when `var = 0` (and `yMMax 5` cap on `n ∈ 6..8` when `isCap5`), quadratic MGF otherwise
+- `mode = 2`: negative-tail Chernoff (`t > 0`, hinge only), using `avgN_classLaw_antitone (T = 4)` on `n ∈ 4..8` when `var = 0` (and `1` on `n ∈ 6..8` when `isCap5`) -/
+structure ChernoffLeaf where
   mode : ℕ
   t : ℚ
   sM : ℕ          -- squaring steps for `expUp` in MGF
@@ -241,7 +253,18 @@ structure ChernoffCert where
   negVal : ℚ      -- only used in `mode = 2`: upper bound on `E[(thr - Y)_+]`
   val : ℚ         -- claimed upper bound
 
-def defChernoff : ChernoffCert := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
+/-- Single-cell Chernoff certificate: either a direct `leaf` or a 4-bucket `ClassLaw` `split5`
+on a cell `c = (n4?, 1, 0, 0, 0)` (conditioning on the `n = 5` bin's collision weight `w ∈ {0, 1, 2, ≥ 3}`). -/
+inductive ChernoffCert where
+  | leaf (c : ChernoffLeaf)
+  | split5 (s0 s1 s2 s3 : ChernoffLeaf) (val : ℚ)
+
+def ChernoffCert.val : ChernoffCert → ℚ
+  | .leaf c => c.val
+  | .split5 _ _ _ _ v => v
+
+def defChernoffLeaf : ChernoffLeaf := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
+def defChernoff : ChernoffCert := .leaf defChernoffLeaf
 
 /-- Quadratic positive MGF upper bound at count `n` (`n ≤ 4` or `var ≠ 0`):
 `1 + t * m1 + ((expUp(t * ymax) - 1 - t * ymax) / ymax^2) * m2`, returning excess above `1`. -/
@@ -280,14 +303,26 @@ def classLawNegMGF (D H k a n jE : ℕ) (t : ℚ) : ℚ :=
   let rem : ℚ := (((2 ^ a) ^ (n * k) - mass0 : ℕ) : ℚ)
   rup ((s1 + rem) / den) 64
 
-/-- Check a `ChernoffCert` on cell `c` for variable `var`, threshold `thr`, and `isHinge` flag. -/
-def checkChernoff (D H b k a var : ℕ) (env : PoisEnvCert) (c : UCell) (thr : ℚ) (isHinge : Bool)
-    (ch : ChernoffCert) : Bool :=
+/-- ClassLaw (`T = 4`) upper bound on `avgN (fun Xs => (varMark 0 Xs - thr)_+) n 0` for `n ≥ 2`. -/
+def classLawHinge (D H k a n : ℕ) (thr : ℚ) : ℚ :=
+  let den : ℚ := ((2 ^ a : ℚ) ^ (n * k))
+  let sc : ℚ := (2 : ℚ) ^ (D - H) / (2 ^ a : ℚ) ^ k
+  let hinge (y : ℚ) : ℚ := if y ≤ thr then 0 else y - thr
+  let s1 := ((lawStates 4).map fun p =>
+    (lawWt k a n p.1 p.2 : ℚ) * hinge ((lawY k n p.1 p.2 : ℚ) * sc)).sum
+  let rem : ℚ := (((2 ^ a) ^ (n * k) - lawMass k a n 4 : ℕ) : ℚ)
+  let hT := hinge ((lawY k n 4 0 : ℚ) * sc)
+  rup ((s1 + rem * hT) / den) 64
+
+/-- Check a `ChernoffLeaf` on cell `c` for variable `var`, optional 5-cap `isCap5`, threshold `thr`, and `isHinge` flag. -/
+def checkChernoffLeaf (D H b k a var : ℕ) (isCap5 : Bool) (env : PoisEnvCert) (c : UCell) (thr : ℚ) (isHinge : Bool)
+    (ch : ChernoffLeaf) : Bool :=
   let n4 := n4OfQ c
   let Ksm := smCutQ c
+  let cap := isCap5 && decide (var = 0)
   decide (0 ≤ ch.val) &&
   if ch.mode = 0 then
-    if isHinge then decide (cellMeanHi D H b k a var env c ≤ ch.val)
+    if isHinge then decide (cellMeanHiCap5 D H b k a var isCap5 env c ≤ ch.val)
     else decide (1 ≤ ch.val)
   else if ch.mode = 1 then
     let sc : ℚ := (2 : ℚ) ^ (D - H) / (2 ^ a : ℚ) ^ k
@@ -296,10 +331,15 @@ def checkChernoff (D H b k a var : ℕ) (env : PoisEnvCert) (c : UCell) (thr : �
       decide (0 ≤ thr) &&
       ((List.range 5).all fun n => decide (ch.t * varMax D H k a var n < (2 : ℚ) ^ ch.sM)) &&
       (if var = 0 then
+        (n4 = 0 || decide (ch.t * (lawY k 4 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM)) &&
         (c.2.1 = 0 || decide (ch.t * (lawY k 5 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM)) &&
-        (c.2.2.1 = 0 || decide (ch.t * (lawY k 6 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM)) &&
-        (c.2.2.2.1 = 0 || decide (ch.t * (lawY k 7 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM)) &&
-        (c.2.2.2.2 = 0 || decide (ch.t * (lawY k 8 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM))
+        (if isCap5 then
+          ((c.2.2.1 = 0 && c.2.2.2.1 = 0 && c.2.2.2.2 = 0) ||
+            decide (ch.t * yMMax D H k a 5 < (2 : ℚ) ^ ch.sM))
+        else
+          (c.2.2.1 = 0 || decide (ch.t * (lawY k 6 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM)) &&
+          (c.2.2.2.1 = 0 || decide (ch.t * (lawY k 7 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM)) &&
+          (c.2.2.2.2 = 0 || decide (ch.t * (lawY k 8 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM)))
       else
         (c.2.1 = 0 || decide (ch.t * varMax D H k a var 5 < (2 : ℚ) ^ ch.sM)) &&
         (c.2.2.1 = 0 || decide (ch.t * varMax D H k a var 6 < (2 : ℚ) ^ ch.sM)) &&
@@ -307,11 +347,12 @@ def checkChernoff (D H b k a var : ℕ) (env : PoisEnvCert) (c : UCell) (thr : �
         (c.2.2.2.2 = 0 || decide (ch.t * varMax D H k a var 8 < (2 : ℚ) ^ ch.sM)))
     let smEx := ((List.range Ksm).map fun n =>
       (env.pW.getD n 0 / envPSmLo env c) * quadPosExcess D H k a var n ch.sM ch.t).sum
-    let b4 := 1 + quadPosExcess D H k a var 4 ch.sM ch.t
+    let b4 := if var = 0 then classLawPosMGF D H k a 4 ch.sM ch.t else 1 + quadPosExcess D H k a var 4 ch.sM ch.t
     let b6 := if var = 0 then classLawPosMGF D H k a 5 ch.sM ch.t else 1 + quadPosExcess D H k a var 5 ch.sM ch.t
-    let b7 := if var = 0 then classLawPosMGF D H k a 6 ch.sM ch.t else 1 + quadPosExcess D H k a var 6 ch.sM ch.t
-    let b8 := if var = 0 then classLawPosMGF D H k a 7 ch.sM ch.t else 1 + quadPosExcess D H k a var 7 ch.sM ch.t
-    let b9 := if var = 0 then classLawPosMGF D H k a 8 ch.sM ch.t else 1 + quadPosExcess D H k a var 8 ch.sM ch.t
+    let bCap := expUp (ch.t * yMMax D H k a 5) ch.sM 64
+    let b7 := if cap then bCap else if var = 0 then classLawPosMGF D H k a 6 ch.sM ch.t else 1 + quadPosExcess D H k a var 6 ch.sM ch.t
+    let b8 := if cap then bCap else if var = 0 then classLawPosMGF D H k a 7 ch.sM ch.t else 1 + quadPosExcess D H k a var 7 ch.sM ch.t
+    let b9 := if cap then bCap else if var = 0 then classLawPosMGF D H k a 8 ch.sM ch.t else 1 + quadPosExcess D H k a var 8 ch.sM ch.t
     let mgfProd :=
       (if n4 = 0 then 1 else powUpQ 64 ch.m4 n4) *
       (if c.2.1 = 0 then 1 else ch.m6 ^ c.2.1) *
@@ -334,11 +375,11 @@ def checkChernoff (D H b k a var : ℕ) (env : PoisEnvCert) (c : UCell) (thr : �
   else if ch.mode = 2 && isHinge then
     let smDef := ((List.range Ksm).map fun n =>
       (env.pWLo.getD n 0 / envPSmHi env c) * quadNegDeficit D H k a var n ch.t).sum
-    let b4 := 1 - quadNegDeficit D H k a var 4 ch.t
+    let b4 := if var = 0 then classLawNegMGF D H k a 4 ch.jE ch.t else 1 - quadNegDeficit D H k a var 4 ch.t
     let b6 := if var = 0 then classLawNegMGF D H k a 5 ch.jE ch.t else 1 - quadNegDeficit D H k a var 5 ch.t
-    let b7 := if var = 0 then classLawNegMGF D H k a 6 ch.jE ch.t else 1 - quadNegDeficit D H k a var 6 ch.t
-    let b8 := if var = 0 then classLawNegMGF D H k a 7 ch.jE ch.t else 1 - quadNegDeficit D H k a var 7 ch.t
-    let b9 := if var = 0 then classLawNegMGF D H k a 8 ch.jE ch.t else 1 - quadNegDeficit D H k a var 8 ch.t
+    let b7 := if cap then 1 else if var = 0 then classLawNegMGF D H k a 6 ch.jE ch.t else 1 - quadNegDeficit D H k a var 6 ch.t
+    let b8 := if cap then 1 else if var = 0 then classLawNegMGF D H k a 7 ch.jE ch.t else 1 - quadNegDeficit D H k a var 7 ch.t
+    let b9 := if cap then 1 else if var = 0 then classLawNegMGF D H k a 8 ch.jE ch.t else 1 - quadNegDeficit D H k a var 8 ch.t
     let mgfProd :=
       (if n4 = 0 then 1 else powUpQ 64 ch.m4 n4) *
       (if c.2.1 = 0 then 1 else ch.m6 ^ c.2.1) *
@@ -346,7 +387,7 @@ def checkChernoff (D H b k a var : ℕ) (env : PoisEnvCert) (c : UCell) (thr : �
       (if c.2.2.2.1 = 0 then 1 else ch.m8 ^ c.2.2.2.1) *
       (if c.2.2.2.2 = 0 then 1 else ch.m9 ^ c.2.2.2.2) *
       powUpQ 64 ch.mSm (2 ^ b - cellSumQ c)
-    let meanHi := cellMeanHi D H b k a var env c
+    let meanHi := cellMeanHiCap5 D H b k a var isCap5 env c
     decide (0 < ch.t) &&
     decide (0 ≤ thr) &&
     decide (0 ≤ ch.mSm) &&
@@ -363,6 +404,33 @@ def checkChernoff (D H b k a var : ℕ) (env : PoisEnvCert) (c : UCell) (thr : �
     decide ((if meanHi ≤ thr then 0 else meanHi - thr) + ch.negVal ≤ ch.val)
   else false
 
+/-- Check a `ChernoffCert` (`leaf` or 4-bucket `split5`) on cell `c`. -/
+def checkChernoff (D H b k a var : ℕ) (isCap5 : Bool) (env : PoisEnvCert) (c : UCell) (thr : ℚ) (isHinge : Bool) :
+    ChernoffCert → Bool
+  | .leaf ch => checkChernoffLeaf D H b k a var isCap5 env c thr isHinge ch
+  | .split5 s0 s1 s2 s3 val =>
+      let c0 : UCell := (c.1, 0, 0, 0, 0)
+      let sc : ℚ := (2 : ℚ) ^ (D - H) / (2 ^ a : ℚ) ^ k
+      let den : ℚ := ((2 ^ a : ℚ) ^ (5 * k))
+      let w0 : ℚ := (lawWt k a 5 0 0 : ℚ)
+      let w1 : ℚ := ((lawWt k a 5 1 0 + lawWt k a 5 1 1 : ℕ) : ℚ)
+      let w2 : ℚ := ((lawWt k a 5 2 0 + lawWt k a 5 2 1 + lawWt k a 5 2 2 : ℕ) : ℚ)
+      let w3 : ℚ := (((2 ^ a) ^ (5 * k) - lawMass k a 5 3 : ℕ) : ℚ)
+      let checkB (w : ℕ) (sw : ChernoffLeaf) : Bool :=
+        let yw : ℚ := (lawY k 5 w 0 : ℚ) * sc
+        decide (0 ≤ sw.val) &&
+        if thr ≤ yw then
+          if isHinge then decide ((yw - thr) + cellMeanHi D H b k a 0 env c0 ≤ sw.val)
+          else decide (1 ≤ sw.val)
+        else
+          checkChernoffLeaf D H b k a 0 false env c0 (thr - yw) isHinge sw
+      decide (var = 0) &&
+      decide (c.2.1 = 1) && decide (c.2.2.1 = 0) && decide (c.2.2.2.1 = 0) && decide (c.2.2.2.2 = 0) &&
+      decide (0 ≤ thr) &&
+      decide (0 ≤ val) &&
+      checkB 0 s0 && checkB 1 s1 && checkB 2 s2 && checkB 3 s3 &&
+      decide ((w0 * s0.val + w1 * s1.val + w2 * s2.val + w3 * s3.val) / den ≤ val)
+
 /-- A precomputed `bellmanDelta` threshold cut `(cellIdx, rEff, pCut)` on `envD.cells[cellIdx]`. -/
 structure DeltaCandCert where
   cellIdx : ℕ
@@ -377,7 +445,7 @@ def checkDeltaCand (D H b k a : ℕ) (envD : PoisEnvCert) (dc : DeltaCandCert) :
   decide (((k + 1 : ℕ) : ℚ) * (2 - dc.rEff) ≤ 1561 * dc.rEff) &&
   decide (((k + 1 : ℕ) : ℚ) * 2 ≤ (2 : ℚ) ^ D) &&
   decide (1561 * dc.rEff ≤ (2 : ℚ) ^ D) &&
-  checkChernoff D H b k a 0 envD c (2 - dc.rEff) false dc.pCut
+  checkChernoff D H b k a 0 false envD c (2 - dc.rEff) false dc.pCut
 
 /-- Monotone staircase credit for `bellmanDelta` over a cell's chosen `DeltaCandCert` indices. -/
 def staircaseVal (uHi1 : ℚ) (jDel : ℕ) (deltaCands : List DeltaCandCert) (prevExp : ℚ) : List ℕ → ℚ
@@ -394,35 +462,35 @@ structure HingeTableCert where
   thr : ℚ
   certs : List ChernoffCert
 
-def checkHingeTable (D H b k a var : ℕ) (env : PoisEnvCert) (tab : HingeTableCert) : Bool :=
+def checkHingeTable (D H b k a var : ℕ) (isCap5 : Bool) (env : PoisEnvCert) (tab : HingeTableCert) : Bool :=
   decide (0 ≤ tab.thr) &&
   decide (tab.certs.length = env.cells.length) &&
   ((List.range env.cells.length).all fun i =>
-    checkChernoff D H b k a var env (env.cells.getD i defUCell) tab.thr true
+    checkChernoff D H b k a var isCap5 env (env.cells.getD i defUCell) tab.thr true
       (tab.certs.getD i defChernoff))
 
 /-- The cells `lo, …, lo + n - 1` of `checkHingeTable`. A certificate module checks a table in several
 declarations (`checkHingeCells_append`, `hingeTables_one_of_cells`): the kernel then holds the terms of
 fewer cells at once. -/
-def checkHingeCells (D H b k a var : ℕ) (env : PoisEnvCert) (tab : HingeTableCert) (lo n : ℕ) : Bool :=
+def checkHingeCells (D H b k a var : ℕ) (isCap5 : Bool) (env : PoisEnvCert) (tab : HingeTableCert) (lo n : ℕ) : Bool :=
   (List.range' lo n).all fun i =>
-    checkChernoff D H b k a var env (env.cells.getD i defUCell) tab.thr true
+    checkChernoff D H b k a var isCap5 env (env.cells.getD i defUCell) tab.thr true
       (tab.certs.getD i defChernoff)
 
-theorem checkHingeCells_append {D H b k a var : ℕ} {env : PoisEnvCert} {tab : HingeTableCert}
-    {lo m n : ℕ} (h₁ : checkHingeCells D H b k a var env tab lo m = true)
-    (h₂ : checkHingeCells D H b k a var env tab (lo + m) n = true) :
-    checkHingeCells D H b k a var env tab lo (m + n) = true := by
+theorem checkHingeCells_append {D H b k a var : ℕ} {isCap5 : Bool} {env : PoisEnvCert} {tab : HingeTableCert}
+    {lo m n : ℕ} (h₁ : checkHingeCells D H b k a var isCap5 env tab lo m = true)
+    (h₂ : checkHingeCells D H b k a var isCap5 env tab (lo + m) n = true) :
+    checkHingeCells D H b k a var isCap5 env tab lo (m + n) = true := by
   unfold checkHingeCells at *
   rw [← List.range'_append_1, List.all_append, h₁, h₂, Bool.and_self]
 
 /-- A one-table list passes `checkHingeTable` when its table passes the cell ranges `[0, n)`, `n` cells. -/
-theorem hingeTables_one_of_cells {D H b k a var : ℕ} {env : PoisEnvCert} {l : List HingeTableCert}
+theorem hingeTables_one_of_cells {D H b k a var : ℕ} {isCap5 : Bool} {env : PoisEnvCert} {l : List HingeTableCert}
     (n : ℕ) (hl : l.length = 1) (hn : env.cells.length = n)
     (h0 : (decide (0 ≤ (l.getD 0 ⟨0, []⟩).thr) &&
       decide ((l.getD 0 ⟨0, []⟩).certs.length = n)) = true)
-    (h : checkHingeCells D H b k a var env (l.getD 0 ⟨0, []⟩) 0 n = true) :
-    l.all (checkHingeTable D H b k a var env) = true := by
+    (h : checkHingeCells D H b k a var isCap5 env (l.getD 0 ⟨0, []⟩) 0 n = true) :
+    l.all (checkHingeTable D H b k a var isCap5 env) = true := by
   match l, hl with
   | [t], _ =>
     subst hn
@@ -435,12 +503,12 @@ def checkProbTable (D H b k a var : ℕ) (env : PoisEnvCert) (tab : HingeTableCe
   decide (0 ≤ tab.thr) &&
   decide (tab.certs.length = env.cells.length) &&
   ((List.range env.cells.length).all fun i =>
-    checkChernoff D H b k a var env (env.cells.getD i defUCell) tab.thr false
+    checkChernoff D H b k a var false env (env.cells.getD i defUCell) tab.thr false
       (tab.certs.getD i defChernoff))
 
 def checkProbCells (D H b k a var : ℕ) (env : PoisEnvCert) (tab : HingeTableCert) (lo n : ℕ) : Bool :=
   (List.range' lo n).all fun i =>
-    checkChernoff D H b k a var env (env.cells.getD i defUCell) tab.thr false
+    checkChernoff D H b k a var false env (env.cells.getD i defUCell) tab.thr false
       (tab.certs.getD i defChernoff)
 
 theorem checkProbCells_append {D H b k a var : ℕ} {env : PoisEnvCert} {tab : HingeTableCert}
@@ -474,13 +542,13 @@ def checkCovCerts (D H b k a : ℕ) (env : PoisEnvCert) (covCerts : List CovCell
   ((List.range env.cells.length).all fun i =>
     let cc := covCerts.getD i ⟨0, defChernoff⟩
     decide (0 ≤ cc.thr) &&
-    checkChernoff D H b k a 0 env (env.cells.getD i defUCell) cc.thr false cc.cert)
+    checkChernoff D H b k a 0 false env (env.cells.getD i defUCell) cc.thr false cc.cert)
 
 def checkCovCells (D H b k a : ℕ) (env : PoisEnvCert) (covCerts : List CovCellCert) (lo n : ℕ) : Bool :=
   (List.range' lo n).all fun i =>
     let cc := covCerts.getD i ⟨0, defChernoff⟩
     decide (0 ≤ cc.thr) &&
-    checkChernoff D H b k a 0 env (env.cells.getD i defUCell) cc.thr false cc.cert
+    checkChernoff D H b k a 0 false env (env.cells.getD i defUCell) cc.thr false cc.cert
 
 theorem checkCovCells_append {D H b k a : ℕ} {env : PoisEnvCert} {covCerts : List CovCellCert}
     {lo m n : ℕ} (h₁ : checkCovCells D H b k a env covCerts lo m = true)
@@ -496,6 +564,88 @@ theorem checkCovCerts_of_cells {D H b k a : ℕ} {env : PoisEnvCert} {covCerts :
   subst hn
   simp only [checkCovCerts, List.range_eq_range', hlen, decide_true, Bool.true_and]
   exact h
+
+/-- Exact Multinomial `n ≥ 6` certificate for `excFn` (eliminates Poissonization inflation on `n ≥ 6`). -/
+structure ExactN6Cert where
+  pBin6 : ℚ      -- upper bound on `binW (1 / 2^b) (N + kMax) 6`
+  pBin7 : ℚ      -- upper bound on `binW (1 / 2^b) (N + kMax) 7`
+  pBin8Ge : ℚ    -- upper bound on `∑_{k ≥ 8} binW (1 / 2^b) (N + kMax) k`
+  meanRest : ℚ   -- upper bound on `2^D * fresh U0 (avgMs (∑ l ∈ U0, κE * yM)) (N + kMax - 6) 0`
+  price8Ge : ℚ   -- upper bound on `2^b * 2^D * ∑_{k ≥ 8} binW pM S k * E[price d | k_l0 = k]`
+
+def checkExactN6 (D H b k a N kMax : ℕ) (n6 : ExactN6Cert) : Bool :=
+  let S := N + kMax
+  let M : ℕ := 2 ^ b
+  let M1 : ℕ := M - 1
+  let M2 : ℕ := M - 2
+  let pM : ℚ := 1 / (M : ℚ)
+  let qM : ℚ := (M1 : ℚ) / (M : ℚ)
+  let r8 : ℚ := ((S - 8 : ℕ) : ℚ) / (9 * (M1 : ℚ))
+  let pBin6Hi : ℚ := (chooseFast S 6 : ℚ) * pM ^ 6 * powUpQ 128 qM (S - 6)
+  let pBin7Hi : ℚ := (chooseFast S 7 : ℚ) * pM ^ 7 * powUpQ 128 qM (S - 7)
+  let pBin8Hi : ℚ := (chooseFast S 8 : ℚ) * pM ^ 8 * powUpQ 128 qM (S - 8)
+  let R := S - 6
+  let p0 : ℚ := 1 / (M1 : ℚ)
+  let q0 : ℚ := (M2 : ℚ) / (M1 : ℚ)
+  let r44 : ℚ := ((R - 44 : ℕ) : ℚ) / (45 * (M2 : ℚ))
+  let sumRest : ℚ := ((List.range 44).map fun j =>
+    let w := (chooseFast R j : ℚ) * p0 ^ j * (if j < 8 then powUpQ 128 q0 (R - j) else 1)
+    w * yM1Hi D H k a j).sum
+  let tailRest : ℚ := (chooseFast R 44 : ℚ) * p0 ^ 44 / (1 - r44) * (2 : ℚ) ^ (D - H)
+  let r44M : ℚ := ((S - 44 : ℕ) : ℚ) / (45 * (M1 : ℚ))
+  let sum8M : ℚ := ((List.range' 8 36).map fun j =>
+    (chooseFast S j : ℚ) * pM ^ j * yM1Hi D H k a j).sum
+  let tail44M : ℚ := (chooseFast S 44 : ℚ) * pM ^ 44 / (1 - r44M) * (2 : ℚ) ^ (D - H)
+  decide (2 ≤ b) &&
+  decide (50 ≤ S) &&
+  decide (S < 2 ^ 32) &&
+  decide (0 ≤ n6.pBin6) &&
+  decide (pBin6Hi ≤ n6.pBin6) &&
+  decide (0 ≤ n6.pBin7) &&
+  decide (pBin7Hi ≤ n6.pBin7) &&
+  decide (r8 < 1) &&
+  decide (0 ≤ n6.pBin8Ge) &&
+  decide (pBin8Hi / (1 - r8) ≤ n6.pBin8Ge) &&
+  decide (r44 < 1) &&
+  decide (0 ≤ n6.meanRest) &&
+  decide ((M1 : ℚ) * (sumRest + tailRest) ≤ n6.meanRest) &&
+  decide (r44M < 1) &&
+  decide (0 ≤ n6.price8Ge) &&
+  decide ((M : ℚ) * (sum8M + tail44M + n6.pBin8Ge * n6.meanRest) ≤ n6.price8Ge)
+
+/-- Exact Multinomial `n ≥ 6` contribution to `excRat` (named helper to keep `checkInterval` small). -/
+def excN6Val (D H b k a xLo : ℕ) (bStar bLoUb uLo binE : ℚ) (exactN6 : Option ExactN6Cert) : ℚ :=
+  let S : ℚ := (2 : ℚ) ^ D
+  match exactN6 with
+  | none => 0
+  | some n6 =>
+      let h6 := classLawHinge D H k a 6 bStar + n6.meanRest
+      let h7 := yM1Hi D H k a 7 + n6.meanRest
+      let a6 := h6 / (S - bStar)
+      let a7 := h7 / (S - bStar)
+      let f6 :=
+        let lin := (xLo : ℚ) * a6
+        let expB := if (xLo : ℚ) * a6 / (1 - a6) < 16 then
+            1 - 1 / expUp ((xLo : ℚ) * a6 / (1 - a6)) 12 64 else 1
+        if lin ≤ expB then lin else expB
+      let f7 :=
+        let lin := (xLo : ℚ) * a7
+        let expB := if (xLo : ℚ) * a7 / (1 - a7) < 16 then
+            1 - 1 / expUp ((xLo : ℚ) * a7 / (1 - a7)) 12 64 else 1
+        if lin ≤ expB then lin else expB
+      let t8 :=
+        if bLoUb * (2 ^ b : ℚ) * n6.pBin8Ge ≤ uLo * n6.price8Ge then
+          bLoUb * (2 ^ b : ℚ) * n6.pBin8Ge
+        else uLo * n6.price8Ge
+      (bLoUb * (2 ^ b : ℚ) * (n6.pBin6 * f6 + n6.pBin7 * f7) + t8 + binE) / (2 * uLo)
+
+/-- Sanity check that `h6, h7 < S - bStar` when `exactN6 = some n6`. -/
+def okExactN6 (D H k a : ℕ) (bStar S : ℚ) (exactN6 : Option ExactN6Cert) : Bool :=
+  match exactN6 with
+  | none => true
+  | some n6 =>
+      decide (classLawHinge D H k a 6 bStar + n6.meanRest < S - bStar) &&
+      decide (yM1Hi D H k a 7 + n6.meanRest < S - bStar)
 
 /-- Certificate for one `x`-interval `[xLo, xHi]`. -/
 structure IntervalCert where
@@ -513,6 +663,7 @@ structure IntervalCert where
   candChoices : List (List ℕ)  -- per cell in `envDelta.cells`, staircase of indices into `deltaCands`
 
 def checkInterval (D v H b k a N : ℕ) (envE envD : PoisEnvCert)
+    (exactN6 : Option ExactN6Cert)
     (excTabs nearTabs p1Tabs : List HingeTableCert) (covCerts : List CovCellCert)
     (deltaCands : List DeltaCandCert) (iv : IntervalCert) : Bool :=
   let S : ℚ := (2 : ℚ) ^ D
@@ -540,7 +691,8 @@ def checkInterval (D v H b k a N : ℕ) (envE envD : PoisEnvCert)
         1 - 1 / expUp ((iv.xLo : ℚ) * a0 / (1 - a0)) 12 64 else 1
     p * (if lin ≤ expB then lin else expB)).sum
   let excRest := if bLoUb * envE.restProb ≤ uLo * envE.restP then bLoUb * envE.restProb else uLo * envE.restP
-  let excRat := ((bLoUb * excCells + excRest) / (1 - envE.tail) + binE) / (2 * uLo)
+  let excN6 : ℚ := excN6Val D H b k a iv.xLo bStar bLoUb uLo binE exactN6
+  let excRat := ((bLoUb * excCells + excRest) / (1 - envE.tail) + binE) / (2 * uLo) + excN6
   -- Loss ratio `(1 - budget 0 x) / (2 * x * ν)`
   let lossRat := (1 - iv.bLo) / (2 * uLo)
   -- `gNew` and `x * ν * landing * wbar * price` terms (divided by `2 * x * ν`)
@@ -575,10 +727,11 @@ def checkInterval (D v H b k a N : ℕ) (envE envD : PoisEnvCert)
     (decide (iv.bHi ≤ (1 - 1 / S) * (1 - uHi) * (1 - uHi)) ||
       (decide ((iv.xHi : ℚ) / (S - 1) < 16) &&
        decide (iv.bHi * expUp ((iv.xHi : ℚ) / (S - 1)) 10 64 ≤ (1 - 1 / S) * (1 - uHi)))) &&
-    -- All `a0 < 1` in `excCells`
+    -- All `a0 < 1` in `excCells` (and `a6, a7 < 1` when `exactN6.isSome`)
     ((List.range envE.cells.length).all fun i =>
       let h := (excTab.certs.getD i defChernoff).val
-      decide (h < S - bStar))
+      decide (h < S - bStar)) &&
+    okExactN6 D H k a bStar S exactN6
   -- Target upper bound on total ratio:
   -- `cHit = 1 - 2^32 / 2^D`, target is `(2*x + 2)*ν`, so we require ratio `≤ (1 - 2^(-40)) * (1 + 1 / xHi)`!
   let targetRat : ℚ := (1 - 1 / (2 : ℚ) ^ 40) * (1 + 1 / (iv.xHi : ℚ))
@@ -606,7 +759,7 @@ def checkInterval (D v H b k a N : ℕ) (envE envD : PoisEnvCert)
     let c := envE.cells.getD i defUCell
     let cc := covCerts.getD i ⟨0, defChernoff⟩
     let m := cellMeanHi D H b k a 0 envE c
-    let lin := (covAQ / 2 + uHi * (c1Q + cc.thr) / 3) * (uHi * m) + cc.cert.val
+    let lin := (covAQ / 2 + uHi * (c1Q + cc.thr) / 6) * (uHi * m) + cc.cert.val
     p * (if lin ≤ 1 then lin else 1)).sum
   let covRat := ((covCells + envE.restProb) / (1 - envE.tail) + binE) / 2
   if !iv.useBellman then
@@ -668,6 +821,7 @@ structure UnifiedCert where
   qCut : ℕ
   envExc : PoisEnvCert
   envDelta : PoisEnvCert
+  exactN6 : Option ExactN6Cert
   excTabs : List HingeTableCert
   nearTabs : List HingeTableCert
   p1Tabs : List HingeTableCert
@@ -681,13 +835,14 @@ def checkUnifiedCert (D v H b k a N : ℕ) (cert : UnifiedCert) : Bool :=
   decide (1 ≤ cert.qCut) &&
   checkPoisEnv D H b k a N cert.envExc &&
   checkPoisEnv D H b k a N cert.envDelta &&
-  cert.excTabs.all (checkHingeTable D H b k a 0 cert.envExc) &&
-  cert.nearTabs.all (checkHingeTable D H b k a 0 cert.envExc) &&
+  (match cert.exactN6 with | none => true | some n6 => checkExactN6 D H b k a N cert.envExc.kMax n6) &&
+  cert.excTabs.all (checkHingeTable D H b k a 0 cert.exactN6.isSome cert.envExc) &&
+  cert.nearTabs.all (checkHingeTable D H b k a 0 false cert.envExc) &&
   cert.p1Tabs.all (checkProbTable D H b k a 0 cert.envExc) &&
   checkCovCerts D H b k a cert.envExc cert.covCerts &&
   cert.deltaCands.all (checkDeltaCand D H b k a cert.envDelta) &&
   checkIntervalsCover cert.qCut 1 cert.intervals &&
-  cert.intervals.all (checkInterval D v H b k a N cert.envExc cert.envDelta
+  cert.intervals.all (checkInterval D v H b k a N cert.envExc cert.envDelta cert.exactN6
     cert.excTabs cert.nearTabs cert.p1Tabs cert.covCerts cert.deltaCands)
 
 theorem list_all_append {α : Type*} {p : α → Bool} {l₁ l₂ : List α}
@@ -698,15 +853,16 @@ theorem checkUnifiedCert_of_parts {D v H b k a N : ℕ} {cert : UnifiedCert}
     (hH : H ≤ D) (hk : 4 ≤ k) (hq : 1 ≤ cert.qCut)
     (hEnvE : checkPoisEnv D H b k a N cert.envExc = true)
     (hEnvD : checkPoisEnv D H b k a N cert.envDelta = true)
-    (hExc : cert.excTabs.all (checkHingeTable D H b k a 0 cert.envExc) = true)
-    (hNear : cert.nearTabs.all (checkHingeTable D H b k a 0 cert.envExc) = true)
+    (hN6 : (match cert.exactN6 with | none => true | some n6 => checkExactN6 D H b k a N cert.envExc.kMax n6) = true)
+    (hExc : cert.excTabs.all (checkHingeTable D H b k a 0 cert.exactN6.isSome cert.envExc) = true)
+    (hNear : cert.nearTabs.all (checkHingeTable D H b k a 0 false cert.envExc) = true)
     (hP1 : cert.p1Tabs.all (checkProbTable D H b k a 0 cert.envExc) = true)
     (hCovCerts : checkCovCerts D H b k a cert.envExc cert.covCerts = true)
     (hDC : cert.deltaCands.all (checkDeltaCand D H b k a cert.envDelta) = true)
     (hCov : checkIntervalsCover cert.qCut 1 cert.intervals = true)
-    (hIvs : cert.intervals.all (checkInterval D v H b k a N cert.envExc cert.envDelta
+    (hIvs : cert.intervals.all (checkInterval D v H b k a N cert.envExc cert.envDelta cert.exactN6
       cert.excTabs cert.nearTabs cert.p1Tabs cert.covCerts cert.deltaCands) = true) :
     checkUnifiedCert D v H b k a N cert = true := by
-  simp [checkUnifiedCert, hH, hk, hq, hEnvE, hEnvD, hExc, hNear, hP1, hCovCerts, hDC, hCov, hIvs]
+  simp [checkUnifiedCert, hH, hk, hq, hEnvE, hEnvD, hN6, hExc, hNear, hP1, hCovCerts, hDC, hCov, hIvs]
 
 end leanSphincs.Security.Unified

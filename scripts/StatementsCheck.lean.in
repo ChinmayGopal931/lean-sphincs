@@ -100,14 +100,14 @@ info: leanSphincs.fixedCostsAutomatedUsers : leanSphincs.Model.CostsAtMost
 
 /--
 info: leanSphincs.signingCostStandardUsers : leanSphincs.Model.SignsWithin
-  (leanSphincs.Spec.scheme leanSphincs.Spec.Profile.standard) @LIMIT_STANDARD@ 355842 fun q => (↑q + 1) * 2⁻¹ ^ 160
+  (leanSphincs.Spec.scheme leanSphincs.Spec.Profile.standard) @LIMIT_STANDARD@ 355856 fun q => (↑q + 1) * 2⁻¹ ^ 160
 -/
 #guard_msgs (whitespace := lax) in
 #check @leanSphincs.signingCostStandardUsers
 
 /--
 info: leanSphincs.signingCostAutomatedUsers : leanSphincs.Model.SignsWithin
-  (leanSphincs.Spec.scheme leanSphincs.Spec.Profile.automated) @LIMIT_AUTOMATED@ 365901 fun q => (↑q + 1) * 2⁻¹ ^ 160
+  (leanSphincs.Spec.scheme leanSphincs.Spec.Profile.automated) @LIMIT_AUTOMATED@ 365903 fun q => (↑q + 1) * 2⁻¹ ^ 160
 -/
 #guard_msgs (whitespace := lax) in
 #check @leanSphincs.signingCostAutomatedUsers
@@ -171,11 +171,11 @@ example : leanSphincs.Spec.Profile.standard.b = 10 ∧ leanSphincs.Spec.Profile.
 the signature limit of signing requests, the signer returns a signature within that many permutation
 calls, except with probability `(q + 1) · 2^-160`. -/
 example : leanSphincs.Model.SignsWithin (leanSphincs.Spec.scheme leanSphincs.Spec.Profile.standard)
-    (maxSignings := @LIMIT_STANDARD@) (calls := 355842) (failure := fun q ↦ ((q : ENNReal) + 1) * (2 : ENNReal)⁻¹ ^ 160) :=
+    (maxSignings := @LIMIT_STANDARD@) (calls := 355856) (failure := fun q ↦ ((q : ENNReal) + 1) * (2 : ENNReal)⁻¹ ^ 160) :=
   leanSphincs.signingCostStandardUsers
 
 example : leanSphincs.Model.SignsWithin (leanSphincs.Spec.scheme leanSphincs.Spec.Profile.automated)
-    (maxSignings := @LIMIT_AUTOMATED@) (calls := 365901) (failure := fun q ↦ ((q : ENNReal) + 1) * (2 : ENNReal)⁻¹ ^ 160) :=
+    (maxSignings := @LIMIT_AUTOMATED@) (calls := 365903) (failure := fun q ↦ ((q : ENNReal) + 1) * (2 : ENNReal)⁻¹ ^ 160) :=
   leanSphincs.signingCostAutomatedUsers
 
 /-! ## The scheme over the permutation

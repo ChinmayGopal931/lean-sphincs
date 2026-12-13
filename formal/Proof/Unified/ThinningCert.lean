@@ -2014,25 +2014,274 @@ theorem mgf_powUp_nonneg {k : ℕ} {m b : ℚ} (hk32 : k < 2 ^ 32)
     exact (pow_nonneg (by exact_mod_cast hok.1 : (0 : ℝ) ≤ m) k).trans
       (powUpQ_ge 64 (by exact_mod_cast hok.1) le_rfl hk32)
 
-set_option maxHeartbeats 600000 in
-theorem checkChernoff_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4 ≤ forsTrees)
+/-- Variable mark with optional 5-cap (`isCap5 = true` and `var = 0` uses `yMCap5`). -/
+noncomputable def varMarkCap [Params] (var : ℕ) (isCap5 : Bool) (Xs : Multiset (FTree → FLeaf)) : ℝ≥0∞ :=
+  if isCap5 && decide (var = 0) then ((2 ^ (digestBits - totalHeight) : ℕ) : ℝ≥0∞) * yMCap5 Xs
+  else varMark var Xs
+
+theorem varMarkCap_false [Params] (var : ℕ) (Xs : Multiset (FTree → FLeaf)) :
+    varMarkCap var false Xs = varMark var Xs := rfl
+
+theorem varMarkCap_le_varMark [Params] (var : ℕ) (isCap5 : Bool) (Xs : Multiset (FTree → FLeaf)) :
+    varMarkCap var isCap5 Xs ≤ varMark var Xs := by
+  unfold varMarkCap
+  split_ifs with h
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    rcases h with ⟨_, rfl⟩
+    unfold varMark; simp only [↓reduceIte]
+    exact mul_le_mul_right (yMCap5_le_yM Xs) _
+  · exact le_rfl
+
+theorem varMarkCap_ne_top [Params] (var : ℕ) (isCap5 : Bool) (Xs : Multiset (FTree → FLeaf)) :
+    varMarkCap var isCap5 Xs ≠ ⊤ :=
+  ne_top_of_le_ne_top (varMark_ne_top var Xs) (varMarkCap_le_varMark var isCap5 Xs)
+
+theorem varMarkCap_eq_of_card_le5 [Params] (var : ℕ) (isCap5 : Bool) (Xs : Multiset (FTree → FLeaf))
+    (hc : Xs.card ≤ 5) : varMarkCap var isCap5 Xs = varMark var Xs := by
+  unfold varMarkCap
+  split_ifs with h
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    rcases h with ⟨_, rfl⟩
+    unfold varMark; simp only [↓reduceIte, yMCap5_eq_of_card_le5 Xs hc]
+  · rfl
+
+theorem avgN_congr_card {U : Type} [Fintype U] [Nonempty U] (f g : Multiset U → ℝ≥0∞) :
+    ∀ (n : ℕ) (X : Multiset U), (∀ Xs, Xs.card = X.card + n → f Xs = g Xs) → avgN f n X = avgN g n X
+  | 0, X, h => h X (by simp)
+  | n + 1, X, h => by
+      simp only [avgN]; congr 1; funext u
+      refine avgN_congr_card f g n (X + {u}) fun Xs hcard => h Xs ?_
+      simp only [Multiset.card_add, Multiset.card_singleton] at hcard
+      omega
+
+theorem avgN_varMarkCap_eq_of_le5 [Params] (var : ℕ) (isCap5 : Bool) (n : ℕ) (hn : n ≤ 5)
+    (Φ : ℝ≥0∞ → ℝ≥0∞) :
+    avgN (fun Xs => Φ (varMarkCap var isCap5 Xs)) n 0 = avgN (fun Xs => Φ (varMark var Xs)) n 0 :=
+  avgN_congr_card _ _ n 0 fun Xs hc => by
+    simp only [Multiset.card_zero, zero_add] at hc
+    rw [varMarkCap_eq_of_card_le5 var isCap5 Xs (by omega)]
+
+theorem varMarkCap_toReal_le_yMMax5 [Params] (Xs : Multiset (FTree → FLeaf)) :
+    (varMarkCap 0 true Xs).toReal ≤ (yMMax digestBits totalHeight forsTrees forsHeight 5 : ℝ) := by
+  have hle : varMarkCap 0 true Xs ≤ ((2 ^ (digestBits - totalHeight) : ℕ) : ℝ≥0∞) * yM5Max := by
+    unfold varMarkCap; simp only [Bool.true_and, decide_true, ↓reduceIte]
+    exact mul_le_mul_right (yMCap5_le_yM5Max Xs) _
+  have hnt : ((2 ^ (digestBits - totalHeight) : ℕ) : ℝ≥0∞) * yM5Max ≠ ⊤ :=
+    ENNReal.mul_ne_top (ENNReal.natCast_ne_top _) yM5Max_ne_top
+  have htoR : (varMarkCap 0 true Xs).toReal ≤ (((2 ^ (digestBits - totalHeight) : ℕ) : ℝ≥0∞) * yM5Max).toReal :=
+    ENNReal.toReal_mono hnt hle
+  refine htoR.trans ?_
+  rw [ENNReal.toReal_mul, ENNReal.toReal_natCast, Nat.cast_pow, Nat.cast_ofNat]
+  unfold yM5Max
+  rw [ENNReal.toReal_pow, ENNReal.toReal_div, ENNReal.toReal_ofNat, ENNReal.toReal_natCast, Nat.cast_pow, Nat.cast_ofNat]
+  have hmul : (2 : ℝ) ^ (digestBits - totalHeight) * ((5 : ℝ) / (2 : ℝ) ^ forsHeight) ^ forsTrees =
+      ((((5 : ℚ) / (2 : ℚ) ^ forsHeight) ^ forsTrees * (2 : ℚ) ^ (digestBits - totalHeight) : ℚ) : ℝ) := by
+    push_cast; ring
+  rw [hmul]
+  unfold yMMax
+  exact Rat.cast_le.2 (le_rup _ 64)
+
+theorem sum_varMarkCap_eq [Params] (hHD : totalHeight ≤ digestBits) (d : Multiset View) :
+    ∑ l : Idx, varMarkCap 0 true (marksAt l d) = ((2 ^ digestBits : ℕ) : ℝ≥0∞) * priceCap5 d := by
+  unfold varMarkCap priceCap5 H0.κE landing
+  simp only [Bool.true_and, decide_true, ↓reduceIte, Finset.mul_sum]
+  refine Finset.sum_congr rfl fun l _ => ?_
+  rw [Fintype.card_fin, ← mul_assoc, ← mul_assoc]
+  congr 1
+  have h2H_pos : ((2 ^ totalHeight : ℕ) : ℝ≥0∞) ≠ 0 := by positivity
+  have h2H_nt : ((2 ^ totalHeight : ℕ) : ℝ≥0∞) ≠ ⊤ := ENNReal.natCast_ne_top _
+  have hmul : ((2 ^ (totalHeight - subtreeHeight) : ℕ) : ℝ≥0∞)⁻¹ * ((2 ^ subtreeHeight : ℕ) : ℝ≥0∞)⁻¹ =
+      ((2 ^ totalHeight : ℕ) : ℝ≥0∞)⁻¹ := by
+    rw [← ENNReal.mul_inv (Or.inl (by positivity)) (Or.inl (ENNReal.natCast_ne_top _))]
+    congr 1; norm_cast; rw [← pow_add, Nat.sub_add_cancel Params.subtreeHeight_le]
+  rw [mul_assoc ((2 ^ digestBits : ℕ) : ℝ≥0∞), hmul,
+    show ((2 ^ digestBits : ℕ) : ℝ≥0∞) = ((2 ^ (digestBits - totalHeight) : ℕ) : ℝ≥0∞) * ((2 ^ totalHeight : ℕ) : ℝ≥0∞) by
+      norm_cast; rw [← pow_add, Nat.sub_add_cancel hHD],
+    mul_assoc, ENNReal.mul_inv_cancel h2H_pos h2H_nt, mul_one]
+
+theorem cellExpect_varMarkCap_le [Params] {env : PoisEnvCert} (hp : PoisEnvProps env) (var : ℕ) (isCap5 : Bool)
+    {c : UCell} (hc : cellSum c ≤ 2 ^ subtreeHeight) :
+    cellExpect (envMu env) c (fun d => ∑ l : Idx, varMarkCap var isCap5 (marksAt l d)) ≤
+      ENNReal.ofReal (cellMeanHiCap5 digestBits totalHeight subtreeHeight forsTrees forsHeight var isCap5 env c : ℝ) := by
+  by_cases hcap : isCap5 && decide (var = 0)
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at hcap
+    rcases hcap with ⟨rfl, rfl⟩
+    rw [cellExpect_sum_marks (envMu env) c hc (varMarkCap 0 true)]
+    have h4 : avgN (varMarkCap 0 true) 4 0 ≤ ENNReal.ofReal (varM1Hi digestBits totalHeight forsTrees forsHeight 0 4 : ℝ) := by
+      change avgN (fun Xs => id (varMarkCap 0 true Xs)) 4 0 ≤ _
+      rw [avgN_varMarkCap_eq_of_le5 0 true 4 (by norm_num) id]; exact avgN_varMark_le 0 4 (by norm_num)
+    have h5 : avgN (varMarkCap 0 true) 5 0 ≤ ENNReal.ofReal (varM1Hi digestBits totalHeight forsTrees forsHeight 0 5 : ℝ) := by
+      change avgN (fun Xs => id (varMarkCap 0 true Xs)) 5 0 ≤ _
+      rw [avgN_varMarkCap_eq_of_le5 0 true 5 (by norm_num) id]; exact avgN_varMark_le 0 5 (by norm_num)
+    have hbig : ∀ n, avgN (varMarkCap 0 true) n 0 ≤ ENNReal.ofReal (yMMax digestBits totalHeight forsTrees forsHeight 5 : ℝ) := fun n => by
+      calc avgN (varMarkCap 0 true) n 0
+          ≤ avgN (fun _ => ENNReal.ofReal (yMMax digestBits totalHeight forsTrees forsHeight 5 : ℝ)) n 0 :=
+            avgN_mono (fun Xs => by
+              rw [← ENNReal.ofReal_toReal (varMarkCap_ne_top 0 true Xs)]
+              exact ENNReal.ofReal_le_ofReal (varMarkCap_toReal_le_yMMax5 Xs)) n 0
+        _ = ENNReal.ofReal (yMMax digestBits totalHeight forsTrees forsHeight 5 : ℝ) := avgN_const _ n 0
+    have hsm : smAvgK (envMu env) (smCut c) (varMarkCap 0 true) ≤
+        ENNReal.ofReal (((List.range (smCut c)).map fun n =>
+          (env.pW.getD n 0 / envPSmLo env c) * varM1Hi digestBits totalHeight forsTrees forsHeight 0 n).sum : ℚ) := by
+      unfold smAvgK
+      have hK5 : smCut c ≤ 5 := smCut_le5 c
+      have hpSmLo_posQ : (0 : ℚ) < envPSmLo env c := envPSmLo_pos_raw hp.hpSmLo_pos hp.hpSm3Lo_pos c
+      have hpSmLo_pos : (0 : ℝ) < envPSmLo env c := by exact_mod_cast hpSmLo_posQ
+      have hpSmLo_c : ENNReal.ofReal (envPSmLo env c : ℝ) ≤ pSmK (envMu env) (smCut c) :=
+        envPSmLo_le_raw hp.hpSmLo hp.hpSm3Lo c
+      rw [list_sum_range_eq_finset, Rat.cast_sum, ENNReal.ofReal_sum_of_nonneg]
+      · refine Finset.sum_le_sum fun n hn => ?_
+        have hn5 : n < 5 := lt_of_lt_of_le (Finset.mem_range.1 hn) hK5
+        have hpC : pCondK (envMu env) (smCut c) n ≤ ENNReal.ofReal ((env.pW.getD n 0 / envPSmLo env c : ℚ) : ℝ) := by
+          unfold pCondK; rw [Rat.cast_div, ENNReal.ofReal_div_of_pos hpSmLo_pos]
+          exact ENNReal.div_le_div (hp.hpW_ge n (by omega)) hpSmLo_c
+        have havg_eq : avgN (varMarkCap 0 true) n 0 = avgN (varMark 0) n 0 :=
+          avgN_varMarkCap_eq_of_le5 0 true n (by omega) id
+        rw [havg_eq]
+        refine (mul_le_mul' hpC (avgN_varMark_le 0 n (by omega))).trans (le_of_eq ?_)
+        rw [← ENNReal.ofReal_mul (by rw [Rat.cast_div]; exact div_nonneg (by exact_mod_cast hp.hpW_nn n (by omega)) hpSmLo_pos.le), Rat.cast_mul]
+      · intro n hn
+        have hn5 : n < 5 := lt_of_lt_of_le (Finset.mem_range.1 hn) hK5
+        push_cast
+        exact mul_nonneg (div_nonneg (by exact_mod_cast hp.hpW_nn n (by omega)) hpSmLo_pos.le)
+          (by exact_mod_cast varM1Hi_nonneg digestBits totalHeight forsTrees forsHeight 0 n)
+    have hnn4 : (0 : ℝ) ≤ varM1Hi digestBits totalHeight forsTrees forsHeight 0 4 := by exact_mod_cast varM1Hi_nonneg _ _ _ _ 0 4
+    have hnn5 : (0 : ℝ) ≤ varM1Hi digestBits totalHeight forsTrees forsHeight 0 5 := by exact_mod_cast varM1Hi_nonneg _ _ _ _ 0 5
+    have hnnM : (0 : ℝ) ≤ yMMax digestBits totalHeight forsTrees forsHeight 5 := by
+      unfold yMMax; exact Rat.cast_nonneg.2 ((by positivity : (0 : ℚ) ≤ _).trans (le_rup _ 64))
+    have hnnSm : (0 : ℝ) ≤ (((List.range (smCut c)).map fun n =>
+        (env.pW.getD n 0 / envPSmLo env c) * varM1Hi digestBits totalHeight forsTrees forsHeight 0 n).sum : ℚ) := by
+      rw [list_sum_range_eq_finset, Rat.cast_sum]
+      refine Finset.sum_nonneg fun n hn => ?_
+      have hn5 : n < 5 := lt_of_lt_of_le (Finset.mem_range.1 hn) (smCut_le5 c)
+      have hpSmLo_pos : (0 : ℝ) < envPSmLo env c := by exact_mod_cast envPSmLo_pos_raw hp.hpSmLo_pos hp.hpSm3Lo_pos c
+      push_cast
+      exact mul_nonneg (div_nonneg (by exact_mod_cast hp.hpW_nn n (by omega)) hpSmLo_pos.le)
+        (by exact_mod_cast varM1Hi_nonneg digestBits totalHeight forsTrees forsHeight 0 n)
+    have hterm : (n4Of c : ℝ≥0∞) * avgN (varMarkCap 0 true) 4 0 + (c.2.1 : ℝ≥0∞) * avgN (varMarkCap 0 true) 5 0 +
+          (c.2.2.1 : ℝ≥0∞) * avgN (varMarkCap 0 true) 6 0 + (c.2.2.2.1 : ℝ≥0∞) * avgN (varMarkCap 0 true) 7 0 +
+          (c.2.2.2.2 : ℝ≥0∞) * avgN (varMarkCap 0 true) 8 0 +
+          ((2 ^ subtreeHeight - cellSum c : ℕ) : ℝ≥0∞) * smAvgK (envMu env) (smCut c) (varMarkCap 0 true) ≤
+        (n4Of c : ℝ≥0∞) * ENNReal.ofReal (varM1Hi digestBits totalHeight forsTrees forsHeight 0 4 : ℝ) +
+          (c.2.1 : ℝ≥0∞) * ENNReal.ofReal (varM1Hi digestBits totalHeight forsTrees forsHeight 0 5 : ℝ) +
+          (c.2.2.1 : ℝ≥0∞) * ENNReal.ofReal (yMMax digestBits totalHeight forsTrees forsHeight 5 : ℝ) +
+          (c.2.2.2.1 : ℝ≥0∞) * ENNReal.ofReal (yMMax digestBits totalHeight forsTrees forsHeight 5 : ℝ) +
+          (c.2.2.2.2 : ℝ≥0∞) * ENNReal.ofReal (yMMax digestBits totalHeight forsTrees forsHeight 5 : ℝ) +
+          ((2 ^ subtreeHeight - cellSum c : ℕ) : ℝ≥0∞) *
+            ENNReal.ofReal ((((List.range (smCut c)).map fun n =>
+              (env.pW.getD n 0 / envPSmLo env c) * varM1Hi digestBits totalHeight forsTrees forsHeight 0 n).sum : ℚ) : ℝ) :=
+      add_le_add (add_le_add (add_le_add (add_le_add (add_le_add
+        (mul_le_mul_right h4 _) (mul_le_mul_right h5 _)) (mul_le_mul_right (hbig 6) _))
+        (mul_le_mul_right (hbig 7) _)) (mul_le_mul_right (hbig 8) _)) (mul_le_mul_right hsm _)
+    refine hterm.trans (le_of_eq ?_)
+    unfold cellMeanHiCap5
+    simp only [Bool.true_and, decide_true, ↓reduceIte, n4OfQ, n4Of, smCutQ, smCut, cellSumQ, cellSum] at hnnSm ⊢
+    simp_rw [← ENNReal.ofReal_natCast, ← ENNReal.ofReal_mul (Nat.cast_nonneg _)]
+    rw [← ENNReal.ofReal_add (mul_nonneg (Nat.cast_nonneg _) hnn4) (mul_nonneg (Nat.cast_nonneg _) hnn5),
+      ← ENNReal.ofReal_add (add_nonneg (mul_nonneg (Nat.cast_nonneg _) hnn4) (mul_nonneg (Nat.cast_nonneg _) hnn5)) (mul_nonneg (Nat.cast_nonneg _) hnnM),
+      ← ENNReal.ofReal_add (add_nonneg (add_nonneg (mul_nonneg (Nat.cast_nonneg _) hnn4) (mul_nonneg (Nat.cast_nonneg _) hnn5)) (mul_nonneg (Nat.cast_nonneg _) hnnM)) (mul_nonneg (Nat.cast_nonneg _) hnnM),
+      ← ENNReal.ofReal_add (add_nonneg (add_nonneg (add_nonneg (mul_nonneg (Nat.cast_nonneg _) hnn4) (mul_nonneg (Nat.cast_nonneg _) hnn5)) (mul_nonneg (Nat.cast_nonneg _) hnnM)) (mul_nonneg (Nat.cast_nonneg _) hnnM)) (mul_nonneg (Nat.cast_nonneg _) hnnM),
+      ← ENNReal.ofReal_add (add_nonneg (add_nonneg (add_nonneg (add_nonneg (mul_nonneg (Nat.cast_nonneg _) hnn4) (mul_nonneg (Nat.cast_nonneg _) hnn5)) (mul_nonneg (Nat.cast_nonneg _) hnnM)) (mul_nonneg (Nat.cast_nonneg _) hnnM)) (mul_nonneg (Nat.cast_nonneg _) hnnM)) (mul_nonneg (Nat.cast_nonneg _) hnnSm)]
+    congr 1; simp only [Rat.cast_add, Rat.cast_mul, Rat.cast_natCast]
+  · have hfn : varMarkCap var isCap5 = varMark var := funext fun Xs => by unfold varMarkCap; simp [hcap]
+    have hmean : cellMeanHiCap5 digestBits totalHeight subtreeHeight forsTrees forsHeight var isCap5 env c =
+        cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight var env c := by
+      unfold cellMeanHiCap5 cellMeanHi; simp [hcap]
+    rw [hfn, hmean]
+    exact cellExpect_varMark_le hp var hc
+
+theorem classLawHinge_nonneg (D H k a n : ℕ) (thr : ℚ) : (0 : ℚ) ≤ classLawHinge D H k a n thr := by
+  unfold classLawHinge
+  dsimp only
+  refine le_trans ?_ (le_rup _ 64)
+  refine div_nonneg (add_nonneg ?_ (mul_nonneg (Nat.cast_nonneg _) (by split_ifs <;> linarith))) (by positivity)
+  refine List.sum_nonneg fun x hx => ?_
+  rcases List.mem_map.1 hx with ⟨p, _, rfl⟩
+  exact mul_nonneg (Nat.cast_nonneg _) (by split_ifs <;> linarith)
+
+theorem classLawHinge_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4 ≤ forsTrees)
+    (n : ℕ) (hn2 : 2 ≤ n) (thr : ℚ) (hthr : 0 ≤ thr) :
+    avgN (fun Ms => varMark 0 Ms - ENNReal.ofReal (thr : ℝ)) n 0 ≤
+      ENNReal.ofReal (classLawHinge digestBits totalHeight forsTrees forsHeight n thr : ℝ) := by
+  set F : ℝ → ℝ := fun u => max 0 ((2 : ℝ) ^ digestBits * u - (thr : ℝ))
+  have hF0 : ∀ u, 0 ≤ F u := fun _ => le_max_left _ _
+  have hFm : Monotone F := fun u₁ u₂ hle =>
+    max_le_max_left 0 (sub_le_sub_right (mul_le_mul_of_nonneg_left hle (by positivity)) _)
+  have hfun : (fun Ms => varMark 0 Ms - ENNReal.ofReal (thr : ℝ)) =
+      fun Ms => ENNReal.ofReal (F (κE.toReal * (yM Ms).toReal)) := by
+    funext Ms
+    have hnt := varMark_ne_top 0 Ms
+    have htoR : (varMark 0 Ms).toReal = (2 : ℝ) ^ digestBits * (κE.toReal * (yM Ms).toReal) := by
+      unfold varMark; simp only [↓reduceIte, ENNReal.toReal_mul, ENNReal.toReal_natCast]
+      push_cast; rw [← two_pow_mul_κE_toReal hHD]; ring
+    rw [← ENNReal.ofReal_toReal hnt, ← ENNReal.ofReal_sub _ (by exact_mod_cast hthr), htoR]
+    dsimp only [F]
+    by_cases h : (2 : ℝ) ^ digestBits * (κE.toReal * (yM Ms).toReal) - (thr : ℝ) ≤ 0
+    · rw [max_eq_left h, ENNReal.ofReal_eq_zero.2 h, ENNReal.ofReal_zero]
+    · rw [max_eq_right (le_of_not_ge h)]
+  rw [hfun]
+  refine (avgN_classLaw forsTrees forsHeight n 4 rfl rfl hn2 hk4 F hF0 hFm).trans (ENNReal.ofReal_le_ofReal ?_)
+  set scQ : ℚ := (2 : ℚ) ^ (digestBits - totalHeight) / (2 ^ forsHeight : ℚ) ^ forsTrees
+  set denQ : ℚ := ((2 ^ forsHeight : ℚ) ^ (n * forsTrees))
+  have hscR : ∀ y : ℕ, (2 : ℝ) ^ digestBits * (κE.toReal * (y : ℝ) / ((2 : ℝ) ^ forsHeight) ^ forsTrees) =
+      (((y : ℚ) * scQ : ℚ) : ℝ) := fun y => by
+    have h2 := two_pow_mul_κE_toReal hHD
+    simp only [scQ, Rat.cast_mul, Rat.cast_div, Rat.cast_pow, Rat.cast_natCast, Rat.cast_ofNat]
+    have h1 : (2 : ℝ) ^ digestBits * (κE.toReal * (y : ℝ) / ((2 : ℝ) ^ forsHeight) ^ forsTrees) =
+        (y : ℝ) * (((2 : ℝ) ^ digestBits * κE.toReal) / ((2 : ℝ) ^ forsHeight) ^ forsTrees) := by ring
+    rw [h1, h2]
+  have hhinge_eq : ∀ y : ℕ, F (κE.toReal * (y : ℝ) / (2 ^ forsHeight : ℝ) ^ forsTrees) =
+      ((if (y : ℚ) * scQ ≤ thr then (0 : ℚ) else (y : ℚ) * scQ - thr : ℚ) : ℝ) := fun y => by
+    simp only [F, hscR]
+    split_ifs with hle
+    · have hleR : (((y : ℚ) * scQ : ℚ) : ℝ) ≤ (thr : ℝ) := by exact_mod_cast hle
+      rw [Rat.cast_zero, max_eq_left (by linarith)]
+    · have hltR : (thr : ℝ) < (((y : ℚ) * scQ : ℚ) : ℝ) := by exact_mod_cast lt_of_not_ge hle
+      rw [Rat.cast_sub, max_eq_right (by linarith)]
+  have hs1_eq : ((lawStates 4).map fun p =>
+      (lawWt forsTrees forsHeight n p.1 p.2 : ℝ) *
+        F (κE.toReal * (lawY forsTrees n p.1 p.2 : ℝ) / (2 ^ forsHeight : ℝ) ^ forsTrees)).sum =
+      (((lawStates 4).map fun p =>
+        (lawWt forsTrees forsHeight n p.1 p.2 : ℚ) *
+          (if (lawY forsTrees n p.1 p.2 : ℚ) * scQ ≤ thr then 0 else (lawY forsTrees n p.1 p.2 : ℚ) * scQ - thr)).sum : ℚ) := by
+    rw [Rat.cast_list_sum, List.map_map]
+    congr 1; refine List.map_congr_left fun p _ => ?_
+    simp only [Function.comp_apply, Rat.cast_mul, Rat.cast_natCast, hhinge_eq]
+  have hdenR : ((2 ^ forsHeight : ℝ) ^ (n * forsTrees)) = (denQ : ℝ) := by simp [denQ]
+  rw [hs1_eq, hhinge_eq, hdenR]
+  have hcast : (((((lawStates 4).map fun p =>
+        (lawWt forsTrees forsHeight n p.1 p.2 : ℚ) *
+          (if (lawY forsTrees n p.1 p.2 : ℚ) * scQ ≤ thr then 0 else (lawY forsTrees n p.1 p.2 : ℚ) * scQ - thr)).sum +
+      (((2 ^ forsHeight) ^ (n * forsTrees) - lawMass forsTrees forsHeight n 4 : ℕ) : ℚ) *
+        (if (lawY forsTrees n 4 0 : ℚ) * scQ ≤ thr then 0 else (lawY forsTrees n 4 0 : ℚ) * scQ - thr)) / denQ : ℚ) : ℝ) =
+      ((((lawStates 4).map fun p =>
+        (lawWt forsTrees forsHeight n p.1 p.2 : ℚ) *
+          (if (lawY forsTrees n p.1 p.2 : ℚ) * scQ ≤ thr then 0 else (lawY forsTrees n p.1 p.2 : ℚ) * scQ - thr)).sum : ℚ) +
+      (((2 ^ forsHeight) ^ (n * forsTrees) - lawMass forsTrees forsHeight n 4 : ℕ) : ℝ) *
+        ((if (lawY forsTrees n 4 0 : ℚ) * scQ ≤ thr then (0 : ℚ) else (lawY forsTrees n 4 0 : ℚ) * scQ - thr : ℚ) : ℝ)) / (denQ : ℝ) := by
+    simp only [Rat.cast_div, Rat.cast_add, Rat.cast_mul, Rat.cast_natCast]
+  rw [← hcast]
+  unfold classLawHinge; dsimp only; exact Rat.cast_le.2 (le_rup _ 64)
+
+set_option maxHeartbeats 800000 in
+theorem checkChernoffLeaf_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4 ≤ forsTrees)
     (hb32 : 2 ^ subtreeHeight < 2 ^ 32)
-    (var : ℕ) {env : PoisEnvCert} (hp : PoisEnvProps env)
-    {c : UCell} (hc : cellSum c ≤ 2 ^ subtreeHeight) (thr : ℚ) (isHinge : Bool) (ch : ChernoffCert)
-    (hok : checkChernoff digestBits totalHeight subtreeHeight forsTrees forsHeight var env c thr isHinge ch = true) :
+    (var : ℕ) (isCap5 : Bool) {env : PoisEnvCert} (hp : PoisEnvProps env)
+    {c : UCell} (hc : cellSum c ≤ 2 ^ subtreeHeight) (thr : ℚ) (isHinge : Bool) (ch : ChernoffLeaf)
+    (hok : checkChernoffLeaf digestBits totalHeight subtreeHeight forsTrees forsHeight var isCap5 env c thr isHinge ch = true) :
     (0 : ℚ) ≤ ch.val ∧
     (if isHinge then
-      cellExpect (envMu env) c (fun d => (∑ l : Idx, varMark var (marksAt l d)) - ENNReal.ofReal (thr : ℝ)) ≤
+      cellExpect (envMu env) c (fun d => (∑ l : Idx, varMarkCap var isCap5 (marksAt l d)) - ENNReal.ofReal (thr : ℝ)) ≤
         ENNReal.ofReal (ch.val : ℝ)
     else
-      cellExpect (envMu env) c (fun d => if ENNReal.ofReal (thr : ℝ) < ∑ l : Idx, varMark var (marksAt l d) then 1 else 0) ≤
+      cellExpect (envMu env) c (fun d => if ENNReal.ofReal (thr : ℝ) < ∑ l : Idx, varMarkCap var isCap5 (marksAt l d) then 1 else 0) ≤
         ENNReal.ofReal (ch.val : ℝ)) := by
   have hk2 : 2 ≤ forsTrees := by omega
   have hK5 : smCut c ≤ 5 := smCut_le5 c
   have hn4_32 : n4Of c < 2 ^ 32 := by unfold cellSum at hc; omega
   have hn4_eq : n4OfQ c = n4Of c := rfl
   have hsmCut_eq : smCutQ c = smCut c := rfl
-  unfold checkChernoff at hok
+  unfold checkChernoffLeaf at hok
   rw [Bool.and_eq_true, decide_eq_true_eq] at hok
   rcases hok with ⟨hval0, hbody⟩
   refine ⟨hval0, ?_⟩
@@ -2040,16 +2289,16 @@ theorem checkChernoff_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4
   · rw [ite_eq_left hm0] at hbody
     cases isHinge
     · simp only [Bool.false_eq_true, ↓reduceIte, decide_eq_true_eq] at hbody ⊢
-      calc cellExpect (envMu env) c (fun d => if ENNReal.ofReal (thr : ℝ) < ∑ l : Idx, varMark var (marksAt l d) then 1 else 0)
+      calc cellExpect (envMu env) c (fun d => if ENNReal.ofReal (thr : ℝ) < ∑ l : Idx, varMarkCap var isCap5 (marksAt l d) then 1 else 0)
           ≤ cellExpect (envMu env) c (fun _ => 1) := cellExpect_mono _ c fun d => by split_ifs <;> simp
         _ = 1 := cellExpect_const _ c 1
         _ ≤ ENNReal.ofReal (ch.val : ℝ) := by rw [← ENNReal.ofReal_one]; exact ENNReal.ofReal_le_ofReal (by exact_mod_cast hbody)
     · simp only [↓reduceIte, decide_eq_true_eq] at hbody ⊢
-      calc cellExpect (envMu env) c (fun d => (∑ l : Idx, varMark var (marksAt l d)) - ENNReal.ofReal (thr : ℝ))
-          ≤ cellExpect (envMu env) c (fun d => ∑ l : Idx, varMark var (marksAt l d)) :=
+      calc cellExpect (envMu env) c (fun d => (∑ l : Idx, varMarkCap var isCap5 (marksAt l d)) - ENNReal.ofReal (thr : ℝ))
+          ≤ cellExpect (envMu env) c (fun d => ∑ l : Idx, varMarkCap var isCap5 (marksAt l d)) :=
             cellExpect_mono _ c fun _ => tsub_le_self
-        _ ≤ ENNReal.ofReal (cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight var env c : ℝ) :=
-            cellExpect_varMark_le hp var hc
+        _ ≤ ENNReal.ofReal (cellMeanHiCap5 digestBits totalHeight subtreeHeight forsTrees forsHeight var isCap5 env c : ℝ) :=
+            cellExpect_varMarkCap_le hp var isCap5 hc
         _ ≤ ENNReal.ofReal (ch.val : ℝ) := ENNReal.ofReal_le_ofReal (by exact_mod_cast hbody)
   · rw [ite_eq_right hm0] at hbody
     by_cases hm1 : ch.mode = 1
@@ -2064,7 +2313,10 @@ theorem checkChernoff_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4
       have hpSmLo_c : ENNReal.ofReal (envPSmLo env c : ℝ) ≤ pSmK (envMu env) (smCut c) :=
         envPSmLo_le_raw hp.hpSmLo hp.hpSm3Lo c
       set ψMGF : Multiset (FTree → FLeaf) → ℝ≥0∞ :=
-        fun Ms => ENNReal.ofReal (Real.exp ((ch.t : ℝ) * (varMark var Ms).toReal))
+        fun Ms => ENNReal.ofReal (Real.exp ((ch.t : ℝ) * (varMarkCap var isCap5 Ms).toReal))
+      have hψ_le5 : ∀ n ≤ 5, avgN ψMGF n 0 =
+          avgN (fun Ms => ENNReal.ofReal (Real.exp ((ch.t : ℝ) * (varMark var Ms).toReal))) n 0 := fun n hn =>
+        avgN_varMarkCap_eq_of_le5 var isCap5 n hn (fun z => ENNReal.ofReal (Real.exp ((ch.t : ℝ) * z.toReal)))
       -- Bound `smAvgK (envMu env) (smCut c) ψMGF ≤ ofReal ch.mSm`
       have hsm_le : smAvgK (envMu env) (smCut c) ψMGF ≤ ENNReal.ofReal (ch.mSm : ℝ) := by
         unfold smAvgK
@@ -2073,11 +2325,12 @@ theorem checkChernoff_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4
               quadPosExcess digestBits totalHeight forsTrees forsHeight var n ch.sM ch.t : ℚ) : ℝ) := by
           intro n hn
           have hn5 : n < 5 := lt_of_lt_of_le (Finset.mem_range.1 hn) hK5
+          rw [hψ_le5 n (by omega)]
           have hq := quadPosExcess_sound hk2 var n ch.sM (by omega) ch.t ht_pos (hargSm' n hn5)
           have hpC : pCondK (envMu env) (smCut c) n ≤ ENNReal.ofReal ((env.pW.getD n 0 / envPSmLo env c : ℚ) : ℝ) := by
             unfold pCondK; rw [Rat.cast_div, ENNReal.ofReal_div_of_pos hpSmLo_pos]
             exact ENNReal.div_le_div (hp.hpW_ge n (by omega)) hpSmLo_c
-          calc pCondK (envMu env) (smCut c) n * avgN ψMGF n 0
+          calc pCondK (envMu env) (smCut c) n * avgN (fun Ms => ENNReal.ofReal (Real.exp ((ch.t : ℝ) * (varMark var Ms).toReal))) n 0
               ≤ pCondK (envMu env) (smCut c) n * (1 + ENNReal.ofReal (quadPosExcess digestBits totalHeight forsTrees forsHeight var n ch.sM ch.t : ℝ)) :=
                 mul_le_mul_right hq _
             _ = pCondK (envMu env) (smCut c) n + pCondK (envMu env) (smCut c) n *
@@ -2116,7 +2369,6 @@ theorem checkChernoff_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4
                     (by exact_mod_cast quadPosExcess_nonneg var n ch.sM ch.t ht_pos.le (hargSm' n hn5))),
                 ENNReal.ofReal_one]
           _ ≤ ENNReal.ofReal (ch.mSm : ℝ) := ENNReal.ofReal_le_ofReal (by exact_mod_cast hmSm_le)
-      -- Bound `smAvgK ^ (2^b - cellSum c) ≤ ofReal (powUpQ 64 ch.mSm (2^b - cellSum c))`
       have hsm_pow : smAvgK (envMu env) (smCut c) ψMGF ^ (2 ^ subtreeHeight - cellSum c) ≤
           ENNReal.ofReal (powUpQ 64 ch.mSm (2 ^ subtreeHeight - cellSum c) : ℝ) := by
         have hnt : smAvgK (envMu env) (smCut c) ψMGF ≠ ⊤ := ne_top_of_le_ne_top ENNReal.ofReal_ne_top hsm_le
@@ -2125,53 +2377,104 @@ theorem checkChernoff_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4
           rwa [ENNReal.toReal_ofReal (by exact_mod_cast hmSm0)] at h1
         rw [← ENNReal.ofReal_toReal hnt, ← ENNReal.ofReal_pow ENNReal.toReal_nonneg]
         exact ENNReal.ofReal_le_ofReal (powUpQ_ge 64 ENNReal.toReal_nonneg htoR (by omega))
-      -- Bound `n = 4` MGF using quadratic bound + `powUpQ 64`
+      -- Bound `n = 4` MGF (`classLawPosMGF` when `var = 0`, quadratic otherwise)
       have h4 : avgN ψMGF 4 0 ^ n4Of c ≤
           ENNReal.ofReal ((if n4Of c = 0 then (1 : ℚ) else powUpQ 64 ch.m4 (n4Of c) : ℚ) : ℝ) := by
-        refine mgf_powUp_branch hn4_32 ?_ (by simpa [hn4_eq] using hm4)
-        refine (quadPosExcess_sound hk2 var 4 ch.sM (by norm_num) ch.t ht_pos (hargSm' 4 (by norm_num))).trans (le_of_eq ?_)
-        rw [Rat.cast_add, Rat.cast_one, ENNReal.ofReal_add zero_le_one
-          (by exact_mod_cast quadPosExcess_nonneg var 4 ch.sM ch.t ht_pos.le (hargSm' 4 (by norm_num))), ENNReal.ofReal_one]
-      -- Bound big-count MGFs `n = 5, 6, 7, 8`
-      have hbig_bound : ∀ (n k : ℕ) (m : ℚ), 2 ≤ n → n ≤ 255 →
-          (decide (k = 0) || decide (if var = 0 then ch.t * (lawY forsTrees n 0 0 : ℚ) *
-              ((2 : ℚ) ^ (digestBits - totalHeight) / (2 ^ forsHeight : ℚ) ^ forsTrees) < (2 : ℚ) ^ ch.sM
+        by_cases hk0 : n4Of c = 0
+        · rw [hk0]; simp
+        · refine mgf_powUp_branch hn4_32 ?_ (by simpa [hn4_eq] using hm4)
+          rw [hψ_le5 4 (by norm_num)]
+          split_ifs with hv0
+          · subst hv0
+            simp only [↓reduceIte, Bool.and_eq_true] at hargBig
+            have harg4 : ch.t * (lawY forsTrees 4 0 0 : ℚ) * ((2 : ℚ) ^ (digestBits - totalHeight) / (2 ^ forsHeight : ℚ) ^ forsTrees) < (2 : ℚ) ^ ch.sM := by
+              have h4o := hargBig.1.1
+              simp only [Bool.or_eq_true, decide_eq_true_eq, hn4_eq, hk0, false_or] at h4o
+              exact h4o
+            exact classLawPosMGF_sound hHD hk4 4 ch.sM (by norm_num) ch.t ht_pos harg4
+          · refine (quadPosExcess_sound hk2 var 4 ch.sM (by norm_num) ch.t ht_pos (hargSm' 4 (by norm_num))).trans (le_of_eq ?_)
+            rw [Rat.cast_add, Rat.cast_one, ENNReal.ofReal_add zero_le_one
+              (by exact_mod_cast quadPosExcess_nonneg var 4 ch.sM ch.t ht_pos.le (hargSm' 4 (by norm_num))), ENNReal.ofReal_one]
+      -- Bound `n = 5` MGF
+      have h6 : avgN ψMGF 5 0 ^ c.2.1 ≤
+          ENNReal.ofReal ((if c.2.1 = 0 then (1 : ℚ) else ch.m6 ^ c.2.1 : ℚ) : ℝ) := by
+        by_cases hk0 : c.2.1 = 0
+        · rw [hk0]; simp
+        · refine mgf_pow_branch ?_ (by simpa using hm6)
+          rw [hψ_le5 5 (by norm_num)]
+          split_ifs with hv0
+          · subst hv0
+            simp only [↓reduceIte, Bool.and_eq_true] at hargBig
+            have h5o := hargBig.1.2
+            simp only [Bool.or_eq_true, decide_eq_true_eq, hk0, false_or] at h5o
+            exact classLawPosMGF_sound hHD hk4 5 ch.sM (by norm_num) ch.t ht_pos h5o
+          · simp only [hv0, ↓reduceIte, Bool.and_eq_true] at hargBig
+            have h5o := hargBig.1.1.1
+            simp only [Bool.or_eq_true, decide_eq_true_eq, hk0, false_or] at h5o
+            refine (quadPosExcess_sound hk2 var 5 ch.sM (by norm_num) ch.t ht_pos h5o).trans (le_of_eq ?_)
+            rw [Rat.cast_add, Rat.cast_one, ENNReal.ofReal_add zero_le_one
+              (by exact_mod_cast quadPosExcess_nonneg var 5 ch.sM ch.t ht_pos.le h5o), ENNReal.ofReal_one]
+      -- Bound `n = 6, 7, 8` MGFs (with `expUp (t * yMMax 5)` when `isCap5 && var = 0`)
+      have hcap68 : ∀ (n k : ℕ) (m : ℚ), 6 ≤ n → n ≤ 8 →
+          (decide (k = 0) || decide (if isCap5 && decide (var = 0) then ch.t * yMMax digestBits totalHeight forsTrees forsHeight 5 < (2 : ℚ) ^ ch.sM
+            else if var = 0 then ch.t * (lawY forsTrees n 0 0 : ℚ) * ((2 : ℚ) ^ (digestBits - totalHeight) / (2 ^ forsHeight : ℚ) ^ forsTrees) < (2 : ℚ) ^ ch.sM
             else ch.t * varMax digestBits totalHeight forsTrees forsHeight var n < (2 : ℚ) ^ ch.sM)) = true →
-          (decide (k = 0) || (decide (0 ≤ m) && decide ((if var = 0 then classLawPosMGF digestBits totalHeight forsTrees forsHeight n ch.sM ch.t
+          (decide (k = 0) || (decide (0 ≤ m) && decide ((if isCap5 && decide (var = 0) then expUp (ch.t * yMMax digestBits totalHeight forsTrees forsHeight 5) ch.sM 64
+            else if var = 0 then classLawPosMGF digestBits totalHeight forsTrees forsHeight n ch.sM ch.t
             else 1 + quadPosExcess digestBits totalHeight forsTrees forsHeight var n ch.sM ch.t) ≤ m))) = true →
           avgN ψMGF n 0 ^ k ≤ ENNReal.ofReal ((if k = 0 then (1 : ℚ) else m ^ k : ℚ) : ℝ) := by
-        intro n k m hn2 hn255 harg hm_ok
+        intro n k m hn6 hn8 harg hm_ok
         by_cases hk0 : k = 0
-        · subst hk0; simp
+        · rw [hk0]; simp
         · simp only [Bool.or_eq_true, decide_eq_true_eq, hk0, false_or] at harg
           refine mgf_pow_branch ?_ hm_ok
-          split_ifs at harg ⊢ with hv0
-          · subst hv0; exact classLawPosMGF_sound hHD hk4 n ch.sM hn2 ch.t ht_pos harg
-          · refine (quadPosExcess_sound hk2 var n ch.sM hn255 ch.t ht_pos harg).trans (le_of_eq ?_)
-            rw [Rat.cast_add, Rat.cast_one, ENNReal.ofReal_add zero_le_one
-              (by exact_mod_cast quadPosExcess_nonneg var n ch.sM ch.t ht_pos.le harg), ENNReal.ofReal_one]
-      have ⟨harg6, harg7, harg8, harg9⟩ :
-          (decide (c.2.1 = 0) || decide (if var = 0 then ch.t * (lawY forsTrees 5 0 0 : ℚ) *
-              ((2 : ℚ) ^ (digestBits - totalHeight) / (2 ^ forsHeight : ℚ) ^ forsTrees) < (2 : ℚ) ^ ch.sM
-            else ch.t * varMax digestBits totalHeight forsTrees forsHeight var 5 < (2 : ℚ) ^ ch.sM)) = true ∧
-          (decide (c.2.2.1 = 0) || decide (if var = 0 then ch.t * (lawY forsTrees 6 0 0 : ℚ) *
-              ((2 : ℚ) ^ (digestBits - totalHeight) / (2 ^ forsHeight : ℚ) ^ forsTrees) < (2 : ℚ) ^ ch.sM
+          by_cases hcap : isCap5 && decide (var = 0)
+          · simp only [hcap, ↓reduceIte] at harg ⊢
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at hcap
+            rcases hcap with ⟨rfl, rfl⟩
+            have harg_nn : (0 : ℚ) ≤ ch.t * yMMax digestBits totalHeight forsTrees forsHeight 5 := by
+              refine mul_nonneg ht_pos.le ?_
+              unfold yMMax; exact le_trans (by positivity) (le_rup _ 64)
+            have hexp := exp_le_expUp (ch.t * yMMax digestBits totalHeight forsTrees forsHeight 5) ch.sM 64 harg_nn harg
+            calc avgN ψMGF n 0
+                ≤ avgN (fun _ => ENNReal.ofReal (expUp (ch.t * yMMax digestBits totalHeight forsTrees forsHeight 5) ch.sM 64 : ℝ)) n 0 :=
+                  avgN_mono (fun Xs => ENNReal.ofReal_le_ofReal ((Real.exp_le_exp.2 (mul_le_mul_of_nonneg_left
+                    (varMarkCap_toReal_le_yMMax5 Xs) (by exact_mod_cast ht_pos.le))).trans
+                    (by simpa [Rat.cast_mul] using hexp))) n 0
+              _ = _ := avgN_const _ n 0
+          · have hfn : varMarkCap var isCap5 = varMark var := funext fun Xs => by unfold varMarkCap; simp [hcap]
+            have hψ_eq : ψMGF = fun Ms => ENNReal.ofReal (Real.exp ((ch.t : ℝ) * (varMark var Ms).toReal)) := by
+              funext Ms; dsimp only [ψMGF]; rw [hfn]
+            rw [hψ_eq]
+            simp only [hcap, Bool.false_eq_true, ↓reduceIte] at harg ⊢
+            split_ifs at harg ⊢ with hv0
+            · subst hv0; exact classLawPosMGF_sound hHD hk4 n ch.sM (by omega) ch.t ht_pos harg
+            · refine (quadPosExcess_sound hk2 var n ch.sM (by omega) ch.t ht_pos harg).trans (le_of_eq ?_)
+              rw [Rat.cast_add, Rat.cast_one, ENNReal.ofReal_add zero_le_one
+                (by exact_mod_cast quadPosExcess_nonneg var n ch.sM ch.t ht_pos.le harg), ENNReal.ofReal_one]
+      have ⟨harg7, harg8, harg9⟩ :
+          (decide (c.2.2.1 = 0) || decide (if isCap5 && decide (var = 0) then ch.t * yMMax digestBits totalHeight forsTrees forsHeight 5 < (2 : ℚ) ^ ch.sM
+            else if var = 0 then ch.t * (lawY forsTrees 6 0 0 : ℚ) * ((2 : ℚ) ^ (digestBits - totalHeight) / (2 ^ forsHeight : ℚ) ^ forsTrees) < (2 : ℚ) ^ ch.sM
             else ch.t * varMax digestBits totalHeight forsTrees forsHeight var 6 < (2 : ℚ) ^ ch.sM)) = true ∧
-          (decide (c.2.2.2.1 = 0) || decide (if var = 0 then ch.t * (lawY forsTrees 7 0 0 : ℚ) *
-              ((2 : ℚ) ^ (digestBits - totalHeight) / (2 ^ forsHeight : ℚ) ^ forsTrees) < (2 : ℚ) ^ ch.sM
+          (decide (c.2.2.2.1 = 0) || decide (if isCap5 && decide (var = 0) then ch.t * yMMax digestBits totalHeight forsTrees forsHeight 5 < (2 : ℚ) ^ ch.sM
+            else if var = 0 then ch.t * (lawY forsTrees 7 0 0 : ℚ) * ((2 : ℚ) ^ (digestBits - totalHeight) / (2 ^ forsHeight : ℚ) ^ forsTrees) < (2 : ℚ) ^ ch.sM
             else ch.t * varMax digestBits totalHeight forsTrees forsHeight var 7 < (2 : ℚ) ^ ch.sM)) = true ∧
-          (decide (c.2.2.2.2 = 0) || decide (if var = 0 then ch.t * (lawY forsTrees 8 0 0 : ℚ) *
-              ((2 : ℚ) ^ (digestBits - totalHeight) / (2 ^ forsHeight : ℚ) ^ forsTrees) < (2 : ℚ) ^ ch.sM
+          (decide (c.2.2.2.2 = 0) || decide (if isCap5 && decide (var = 0) then ch.t * yMMax digestBits totalHeight forsTrees forsHeight 5 < (2 : ℚ) ^ ch.sM
+            else if var = 0 then ch.t * (lawY forsTrees 8 0 0 : ℚ) * ((2 : ℚ) ^ (digestBits - totalHeight) / (2 ^ forsHeight : ℚ) ^ forsTrees) < (2 : ℚ) ^ ch.sM
             else ch.t * varMax digestBits totalHeight forsTrees forsHeight var 8 < (2 : ℚ) ^ ch.sM)) = true := by
-        split_ifs at hargBig with hv0
-        · simp only [hv0, ↓reduceIte, Bool.and_eq_true] at hargBig ⊢
-          rcases hargBig with ⟨⟨⟨h6, h7⟩, h8⟩, h9⟩; exact ⟨h6, h7, h8, h9⟩
-        · simp only [hv0, ↓reduceIte, Bool.and_eq_true] at hargBig ⊢
-          rcases hargBig with ⟨⟨⟨h6, h7⟩, h8⟩, h9⟩; exact ⟨h6, h7, h8, h9⟩
-      have h6 := hbig_bound 5 c.2.1 ch.m6 (by norm_num) (by norm_num) harg6 (by simpa using hm6)
-      have h7 := hbig_bound 6 c.2.2.1 ch.m7 (by norm_num) (by norm_num) harg7 (by simpa using hm7)
-      have h8 := hbig_bound 7 c.2.2.2.1 ch.m8 (by norm_num) (by norm_num) harg8 (by simpa using hm8)
-      have h9 := hbig_bound 8 c.2.2.2.2 ch.m9 (by norm_num) (by norm_num) harg9 (by simpa using hm9)
+        by_cases hv0 : var = 0
+        · subst hv0; cases isCap5
+          · simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hargBig ⊢
+            exact ⟨hargBig.2.1.1, hargBig.2.1.2, hargBig.2.2⟩
+          · simp only [Bool.true_and, decide_true, ↓reduceIte, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hargBig ⊢
+            rcases hargBig.2 with ⟨⟨h7z, h8z⟩, h9z⟩ | hcap_lt
+            · exact ⟨Or.inl h7z, Or.inl h8z, Or.inl h9z⟩
+            · exact ⟨Or.inr hcap_lt, Or.inr hcap_lt, Or.inr hcap_lt⟩
+        · simp only [hv0, decide_false, Bool.and_false, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hargBig ⊢
+          exact ⟨hargBig.1.1.2, hargBig.1.2, hargBig.2⟩
+      have h7 := hcap68 6 c.2.2.1 ch.m7 (by norm_num) (by norm_num) harg7 (by simpa using hm7)
+      have h8 := hcap68 7 c.2.2.2.1 ch.m8 (by norm_num) (by norm_num) harg8 (by simpa using hm8)
+      have h9 := hcap68 8 c.2.2.2.2 ch.m9 (by norm_num) (by norm_num) harg9 (by simpa using hm9)
       -- Combine product of MGFs
       set mgfQ : ℚ := (if n4OfQ c = 0 then 1 else powUpQ 64 ch.m4 (n4OfQ c)) *
         (if c.2.1 = 0 then 1 else ch.m6 ^ c.2.1) *
@@ -2205,7 +2508,7 @@ theorem checkChernoff_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4
       have hthrR : (0 : ℝ) ≤ thr := by exact_mod_cast hthr_nn
       cases isHinge
       · simp only [Bool.false_eq_true, ↓reduceIte, decide_eq_true_eq] at hfin ⊢
-        refine (cellExpect_prob_pos (envMu env) c hc (varMark var) (varMark_ne_top var) ht0R hthrR).trans ?_
+        refine (cellExpect_prob_pos (envMu env) c hc (varMarkCap var isCap5) (varMarkCap_ne_top var isCap5) ht0R hthrR).trans ?_
         refine (mul_le_mul_right hmgf_prod _).trans ?_
         rw [← ENNReal.ofReal_mul (Real.exp_pos _).le]
         refine ENNReal.ofReal_le_ofReal ?_
@@ -2226,7 +2529,7 @@ theorem checkChernoff_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4
             ≤ (mgfQ : ℝ) / (expLow (ch.t * thr) ch.jE 64 : ℝ) := div_le_div_of_nonneg_left hmgf_nn (by linarith) he2
           _ ≤ (ch.val : ℝ) := (div_le_iff₀ (by linarith)).2 hfinR
       · simp only [↓reduceIte, decide_eq_true_eq] at hfin ⊢
-        refine (cellExpect_hinge_pos (envMu env) c hc (varMark var) (varMark_ne_top var) ht0R hthrR).trans ?_
+        refine (cellExpect_hinge_pos (envMu env) c hc (varMarkCap var isCap5) (varMarkCap_ne_top var isCap5) ht0R hthrR).trans ?_
         refine (mul_le_mul_right hmgf_prod _).trans ?_
         rw [← ENNReal.ofReal_mul (div_nonneg (Real.exp_pos _).le ht0R.le)]
         refine ENNReal.ofReal_le_ofReal ?_
@@ -2262,8 +2565,10 @@ theorem checkChernoff_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4
         have hpSmHi_c : pSmK (envMu env) (smCut c) ≤ ENNReal.ofReal (envPSmHi env c : ℝ) :=
           envPSmHi_ge_raw hp.hpSmHi hp.hpSm3Hi c
         set ψMGF : Multiset (FTree → FLeaf) → ℝ≥0∞ :=
-          fun Ms => ENNReal.ofReal (Real.exp (-((ch.t : ℝ) * (varMark var Ms).toReal)))
-        -- Bound `smAvgK (envMu env) (smCut c) ψMGF ≤ ofReal ch.mSm`
+          fun Ms => ENNReal.ofReal (Real.exp (-((ch.t : ℝ) * (varMarkCap var isCap5 Ms).toReal)))
+        have hψ_le5 : ∀ n ≤ 5, avgN ψMGF n 0 =
+            avgN (fun Ms => ENNReal.ofReal (Real.exp (-((ch.t : ℝ) * (varMark var Ms).toReal)))) n 0 := fun n hn =>
+          avgN_varMarkCap_eq_of_le5 var isCap5 n hn (fun z => ENNReal.ofReal (Real.exp (-((ch.t : ℝ) * z.toReal))))
         have hsm_le : smAvgK (envMu env) (smCut c) ψMGF ≤ ENNReal.ofReal (ch.mSm : ℝ) := by
           unfold smAvgK
           have hstep : ∀ n ∈ Finset.range (smCut c), pCondK (envMu env) (smCut c) n * avgN ψMGF n 0 +
@@ -2272,22 +2577,23 @@ theorem checkChernoff_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4
               pCondK (envMu env) (smCut c) n := by
             intro n hn
             have hn5 : n < 5 := lt_of_lt_of_le (Finset.mem_range.1 hn) hK5
+            rw [hψ_le5 n (by omega)]
             have hq := quadNegDeficit_sound hk2 var n (by omega) ch.t ht_pos
             have hpC : ENNReal.ofReal ((env.pWLo.getD n 0 / envPSmHi env c : ℚ) : ℝ) ≤ pCondK (envMu env) (smCut c) n := by
               unfold pCondK; rw [Rat.cast_div, ENNReal.ofReal_div_of_pos hpSmHi_pos]
               exact ENNReal.div_le_div (hp.hpWLo_le n (by omega)) hpSmHi_c
-            calc pCondK (envMu env) (smCut c) n * avgN ψMGF n 0 +
+            calc pCondK (envMu env) (smCut c) n * avgN (fun Ms => ENNReal.ofReal (Real.exp (-((ch.t : ℝ) * (varMark var Ms).toReal)))) n 0 +
                   ENNReal.ofReal (((env.pWLo.getD n 0 / envPSmHi env c) *
                     quadNegDeficit digestBits totalHeight forsTrees forsHeight var n ch.t : ℚ) : ℝ)
-                = pCondK (envMu env) (smCut c) n * avgN ψMGF n 0 +
+                = pCondK (envMu env) (smCut c) n * avgN (fun Ms => ENNReal.ofReal (Real.exp (-((ch.t : ℝ) * (varMark var Ms).toReal)))) n 0 +
                     ENNReal.ofReal ((env.pWLo.getD n 0 / envPSmHi env c : ℚ) : ℝ) *
                     ENNReal.ofReal (quadNegDeficit digestBits totalHeight forsTrees forsHeight var n ch.t : ℝ) := by
                   rw [Rat.cast_mul, ENNReal.ofReal_mul (by
                     rw [Rat.cast_div]; exact div_nonneg (by exact_mod_cast hp.hpWLo_nn n (by omega)) hpSmHi_pos.le)]
-              _ ≤ pCondK (envMu env) (smCut c) n * avgN ψMGF n 0 + pCondK (envMu env) (smCut c) n *
-                    ENNReal.ofReal (quadNegDeficit digestBits totalHeight forsTrees forsHeight var n ch.t : ℝ) :=
+              _ ≤ pCondK (envMu env) (smCut c) n * avgN (fun Ms => ENNReal.ofReal (Real.exp (-((ch.t : ℝ) * (varMark var Ms).toReal)))) n 0 +
+                    pCondK (envMu env) (smCut c) n * ENNReal.ofReal (quadNegDeficit digestBits totalHeight forsTrees forsHeight var n ch.t : ℝ) :=
                   add_le_add le_rfl (mul_le_mul_left hpC _)
-              _ = pCondK (envMu env) (smCut c) n * (avgN ψMGF n 0 +
+              _ = pCondK (envMu env) (smCut c) n * (avgN (fun Ms => ENNReal.ofReal (Real.exp (-((ch.t : ℝ) * (varMark var Ms).toReal)))) n 0 +
                     ENNReal.ofReal (quadNegDeficit digestBits totalHeight forsTrees forsHeight var n ch.t : ℝ)) := by rw [mul_add]
               _ ≤ pCondK (envMu env) (smCut c) n * 1 := mul_le_mul_right hq _
               _ = pCondK (envMu env) (smCut c) n := mul_one _
@@ -2328,34 +2634,66 @@ theorem checkChernoff_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4
         have h4 : avgN ψMGF 4 0 ^ n4Of c ≤
             ENNReal.ofReal ((if n4Of c = 0 then (1 : ℚ) else powUpQ 64 ch.m4 (n4Of c) : ℚ) : ℝ) := by
           refine mgf_powUp_branch hn4_32 ?_ hm4
-          have hq := quadNegDeficit_sound hk2 var 4 (by norm_num) ch.t ht_pos
-          have hnn : (0 : ℝ) ≤ quadNegDeficit digestBits totalHeight forsTrees forsHeight var 4 ch.t := by
-            exact_mod_cast quadNegDeficit_nonneg digestBits totalHeight forsTrees forsHeight var 4 ch.t
-          calc avgN ψMGF 4 0
-              ≤ 1 - ENNReal.ofReal (quadNegDeficit digestBits totalHeight forsTrees forsHeight var 4 ch.t : ℝ) :=
-                ENNReal.le_sub_of_add_le_right ENNReal.ofReal_ne_top hq
-            _ = ENNReal.ofReal ((1 - quadNegDeficit digestBits totalHeight forsTrees forsHeight var 4 ch.t : ℚ) : ℝ) := by
-                rw [Rat.cast_sub, Rat.cast_one, ENNReal.ofReal_sub 1 hnn, ENNReal.ofReal_one]
-        have hbig_bound : ∀ (n k : ℕ) (m : ℚ), 2 ≤ n → n ≤ 255 →
-            (decide (k = 0) || (decide (0 ≤ m) && decide ((if var = 0 then classLawNegMGF digestBits totalHeight forsTrees forsHeight n ch.jE ch.t
+          rw [hψ_le5 4 (by norm_num)]
+          split_ifs with hv0
+          · subst hv0; exact classLawNegMGF_sound hHD hk4 4 ch.jE (by norm_num) ch.t ht_pos
+          · have hq := quadNegDeficit_sound hk2 var 4 (by norm_num) ch.t ht_pos
+            have hnn : (0 : ℝ) ≤ quadNegDeficit digestBits totalHeight forsTrees forsHeight var 4 ch.t := by
+              exact_mod_cast quadNegDeficit_nonneg digestBits totalHeight forsTrees forsHeight var 4 ch.t
+            calc avgN (fun Ms => ENNReal.ofReal (Real.exp (-((ch.t : ℝ) * (varMark var Ms).toReal)))) 4 0
+                ≤ 1 - ENNReal.ofReal (quadNegDeficit digestBits totalHeight forsTrees forsHeight var 4 ch.t : ℝ) :=
+                  ENNReal.le_sub_of_add_le_right ENNReal.ofReal_ne_top hq
+              _ = ENNReal.ofReal ((1 - quadNegDeficit digestBits totalHeight forsTrees forsHeight var 4 ch.t : ℚ) : ℝ) := by
+                  rw [Rat.cast_sub, Rat.cast_one, ENNReal.ofReal_sub 1 hnn, ENNReal.ofReal_one]
+        have h6 : avgN ψMGF 5 0 ^ c.2.1 ≤
+            ENNReal.ofReal ((if c.2.1 = 0 then (1 : ℚ) else ch.m6 ^ c.2.1 : ℚ) : ℝ) := by
+          refine mgf_pow_branch ?_ (by simpa using hm6)
+          rw [hψ_le5 5 (by norm_num)]
+          split_ifs with hv0
+          · subst hv0; exact classLawNegMGF_sound hHD hk4 5 ch.jE (by norm_num) ch.t ht_pos
+          · have hq := quadNegDeficit_sound hk2 var 5 (by norm_num) ch.t ht_pos
+            have hnn : (0 : ℝ) ≤ quadNegDeficit digestBits totalHeight forsTrees forsHeight var 5 ch.t := by
+              exact_mod_cast quadNegDeficit_nonneg digestBits totalHeight forsTrees forsHeight var 5 ch.t
+            calc avgN (fun Ms => ENNReal.ofReal (Real.exp (-((ch.t : ℝ) * (varMark var Ms).toReal)))) 5 0
+                ≤ 1 - ENNReal.ofReal (quadNegDeficit digestBits totalHeight forsTrees forsHeight var 5 ch.t : ℝ) :=
+                  ENNReal.le_sub_of_add_le_right ENNReal.ofReal_ne_top hq
+              _ = ENNReal.ofReal ((1 - quadNegDeficit digestBits totalHeight forsTrees forsHeight var 5 ch.t : ℚ) : ℝ) := by
+                  rw [Rat.cast_sub, Rat.cast_one, ENNReal.ofReal_sub 1 hnn, ENNReal.ofReal_one]
+        have hcap68 : ∀ (n k : ℕ) (m : ℚ), 6 ≤ n → n ≤ 8 →
+            (decide (k = 0) || (decide (0 ≤ m) && decide ((if isCap5 && decide (var = 0) then (1 : ℚ)
+              else if var = 0 then classLawNegMGF digestBits totalHeight forsTrees forsHeight n ch.jE ch.t
               else 1 - quadNegDeficit digestBits totalHeight forsTrees forsHeight var n ch.t) ≤ m))) = true →
             avgN ψMGF n 0 ^ k ≤ ENNReal.ofReal ((if k = 0 then (1 : ℚ) else m ^ k : ℚ) : ℝ) := by
-          intro n k m hn2 hn255 hm_ok
+          intro n k m hn6 hn8 hm_ok
           refine mgf_pow_branch ?_ hm_ok
-          split_ifs with hv0
-          · subst hv0; exact classLawNegMGF_sound hHD hk4 n ch.jE hn2 ch.t ht_pos
-          · have hq := quadNegDeficit_sound hk2 var n hn255 ch.t ht_pos
-            have hnn : (0 : ℝ) ≤ quadNegDeficit digestBits totalHeight forsTrees forsHeight var n ch.t := by
-              exact_mod_cast quadNegDeficit_nonneg digestBits totalHeight forsTrees forsHeight var n ch.t
+          by_cases hcap : isCap5 && decide (var = 0)
+          · simp only [hcap, ↓reduceIte, Rat.cast_one, ENNReal.ofReal_one]
             calc avgN ψMGF n 0
-                ≤ 1 - ENNReal.ofReal (quadNegDeficit digestBits totalHeight forsTrees forsHeight var n ch.t : ℝ) :=
-                  ENNReal.le_sub_of_add_le_right ENNReal.ofReal_ne_top hq
-              _ = ENNReal.ofReal ((1 - quadNegDeficit digestBits totalHeight forsTrees forsHeight var n ch.t : ℚ) : ℝ) := by
-                  rw [Rat.cast_sub, Rat.cast_one, ENNReal.ofReal_sub 1 hnn, ENNReal.ofReal_one]
-        have h6 := hbig_bound 5 c.2.1 ch.m6 (by norm_num) (by norm_num) (by simpa using hm6)
-        have h7 := hbig_bound 6 c.2.2.1 ch.m7 (by norm_num) (by norm_num) (by simpa using hm7)
-        have h8 := hbig_bound 7 c.2.2.2.1 ch.m8 (by norm_num) (by norm_num) (by simpa using hm8)
-        have h9 := hbig_bound 8 c.2.2.2.2 ch.m9 (by norm_num) (by norm_num) (by simpa using hm9)
+                ≤ avgN (fun _ => (1 : ℝ≥0∞)) n 0 := avgN_mono (fun Ms => by
+                    rw [← ENNReal.ofReal_one]
+                    exact ENNReal.ofReal_le_ofReal (Real.exp_le_one_iff.2 (by
+                      have : 0 ≤ (ch.t : ℝ) * (varMarkCap var isCap5 Ms).toReal :=
+                        mul_nonneg (by exact_mod_cast ht_pos.le) ENNReal.toReal_nonneg
+                      linarith))) n 0
+              _ = 1 := avgN_const 1 n 0
+          · have hfn : varMarkCap var isCap5 = varMark var := funext fun Xs => by unfold varMarkCap; simp [hcap]
+            have hψ_eq : ψMGF = fun Ms => ENNReal.ofReal (Real.exp (-((ch.t : ℝ) * (varMark var Ms).toReal))) := by
+              funext Ms; dsimp only [ψMGF]; rw [hfn]
+            rw [hψ_eq]
+            simp only [hcap, Bool.false_eq_true, ↓reduceIte]
+            split_ifs with hv0
+            · subst hv0; exact classLawNegMGF_sound hHD hk4 n ch.jE (by omega) ch.t ht_pos
+            · have hq := quadNegDeficit_sound hk2 var n (by omega) ch.t ht_pos
+              have hnn : (0 : ℝ) ≤ quadNegDeficit digestBits totalHeight forsTrees forsHeight var n ch.t := by
+                exact_mod_cast quadNegDeficit_nonneg digestBits totalHeight forsTrees forsHeight var n ch.t
+              calc avgN (fun Ms => ENNReal.ofReal (Real.exp (-((ch.t : ℝ) * (varMark var Ms).toReal)))) n 0
+                  ≤ 1 - ENNReal.ofReal (quadNegDeficit digestBits totalHeight forsTrees forsHeight var n ch.t : ℝ) :=
+                    ENNReal.le_sub_of_add_le_right ENNReal.ofReal_ne_top hq
+                _ = ENNReal.ofReal ((1 - quadNegDeficit digestBits totalHeight forsTrees forsHeight var n ch.t : ℚ) : ℝ) := by
+                    rw [Rat.cast_sub, Rat.cast_one, ENNReal.ofReal_sub 1 hnn, ENNReal.ofReal_one]
+        have h7 := hcap68 6 c.2.2.1 ch.m7 (by norm_num) (by norm_num) (by simpa using hm7)
+        have h8 := hcap68 7 c.2.2.2.1 ch.m8 (by norm_num) (by norm_num) (by simpa using hm8)
+        have h9 := hcap68 8 c.2.2.2.2 ch.m9 (by norm_num) (by norm_num) (by simpa using hm9)
         set mgfQ : ℚ := (if n4OfQ c = 0 then 1 else powUpQ 64 ch.m4 (n4OfQ c)) *
           (if c.2.1 = 0 then 1 else ch.m6 ^ c.2.1) *
           (if c.2.2.1 = 0 then 1 else ch.m7 ^ c.2.2.1) *
@@ -2413,44 +2751,259 @@ theorem checkChernoff_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4
                   (mul_le_mul_of_nonneg_right heUp hmgf_nn) (by positivity)
                   (mul_le_mul_of_nonneg_left heLo ht0R.le)
             _ ≤ (ch.negVal : ℝ) := by rw [div_le_iff₀ (by positivity)]; linarith
-        have hhinge := cellExpect_hinge_neg (envMu env) c hc (varMark var) (varMark_ne_top var) ht0R hthrR
-        have hψ_eq : (fun Xs => ENNReal.ofReal (Real.exp (-(ch.t : ℝ) * (varMark var Xs).toReal))) = ψMGF := by
+        have hhinge := cellExpect_hinge_neg (envMu env) c hc (varMarkCap var isCap5) (varMarkCap_ne_top var isCap5) ht0R hthrR
+        have hψ_eq : (fun Xs => ENNReal.ofReal (Real.exp (-(ch.t : ℝ) * (varMarkCap var isCap5 Xs).toReal))) = ψMGF := by
           funext Xs; dsimp only [ψMGF]; congr 2; ring
         rw [hψ_eq] at hhinge
         refine hhinge.trans ?_
-        set diffQ : ℚ := if cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight var env c ≤ thr then (0 : ℚ)
-            else cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight var env c - thr
-        have hmean_sub : cellExpect (envMu env) c (fun d => ∑ l : Idx, varMark var (marksAt l d)) - ENNReal.ofReal (thr : ℝ) ≤
+        set diffQ : ℚ := if cellMeanHiCap5 digestBits totalHeight subtreeHeight forsTrees forsHeight var isCap5 env c ≤ thr then (0 : ℚ)
+            else cellMeanHiCap5 digestBits totalHeight subtreeHeight forsTrees forsHeight var isCap5 env c - thr
+        have hmean_sub : cellExpect (envMu env) c (fun d => ∑ l : Idx, varMarkCap var isCap5 (marksAt l d)) - ENNReal.ofReal (thr : ℝ) ≤
             ENNReal.ofReal (diffQ : ℝ) := by
-          refine (tsub_le_tsub_right (cellExpect_varMark_le hp var hc) _).trans ?_
+          refine (tsub_le_tsub_right (cellExpect_varMarkCap_le hp var isCap5 hc) _).trans ?_
           rw [← ENNReal.ofReal_sub _ hthrR]
           dsimp only [diffQ]
           split_ifs with hle
           · rw [Rat.cast_zero, ENNReal.ofReal_zero, nonpos_iff_eq_zero, ENNReal.ofReal_eq_zero]
-            have : (cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight var env c : ℝ) ≤ thr := by exact_mod_cast hle
+            have : (cellMeanHiCap5 digestBits totalHeight subtreeHeight forsTrees forsHeight var isCap5 env c : ℝ) ≤ thr := by exact_mod_cast hle
             linarith
           · rw [Rat.cast_sub]
         have hdif_nn : (0 : ℝ) ≤ (diffQ : ℝ) := by
           dsimp only [diffQ]
           split_ifs with hle
           · simp
-          · have : (thr : ℝ) < cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight var env c := by exact_mod_cast lt_of_not_ge hle
+          · have : (thr : ℝ) < cellMeanHiCap5 digestBits totalHeight subtreeHeight forsTrees forsHeight var isCap5 env c := by exact_mod_cast lt_of_not_ge hle
             rw [Rat.cast_sub]; linarith
         refine (add_le_add hmean_sub ((mul_le_mul_right hmgf_prod _).trans hneg_bd)).trans ?_
         rw [← ENNReal.ofReal_add hdif_nn (by exact_mod_cast hneg0), ← Rat.cast_add]
         exact ENNReal.ofReal_le_ofReal (by exact_mod_cast htot_le)
       · rw [ite_eq_right hm2] at hbody; simp at hbody
 
+set_option maxHeartbeats 600000 in
+theorem checkChernoff_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4 ≤ forsTrees)
+    (hb32 : 2 ^ subtreeHeight < 2 ^ 32)
+    (var : ℕ) (isCap5 : Bool) {env : PoisEnvCert} (hp : PoisEnvProps env)
+    {c : UCell} (hc : cellSum c ≤ 2 ^ subtreeHeight) (thr : ℚ) (isHinge : Bool) (ch : ChernoffCert)
+    (hok : checkChernoff digestBits totalHeight subtreeHeight forsTrees forsHeight var isCap5 env c thr isHinge ch = true) :
+    (0 : ℚ) ≤ ch.val ∧
+    (if isHinge then
+      cellExpect (envMu env) c (fun d => (∑ l : Idx, varMarkCap var isCap5 (marksAt l d)) - ENNReal.ofReal (thr : ℝ)) ≤
+        ENNReal.ofReal (ch.val : ℝ)
+    else
+      cellExpect (envMu env) c (fun d => if ENNReal.ofReal (thr : ℝ) < ∑ l : Idx, varMarkCap var isCap5 (marksAt l d) then 1 else 0) ≤
+        ENNReal.ofReal (ch.val : ℝ)) := by
+  cases ch with
+  | leaf lf => exact checkChernoffLeaf_sound hHD hk4 hb32 var isCap5 hp hc thr isHinge lf hok
+  | split5 s0 s1 s2 s3 val =>
+      unfold checkChernoff at hok
+      dsimp only at hok
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hok
+      rcases hok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, h5⟩, h6⟩, h7⟩, h8⟩, hthr0⟩, hval0⟩, hb0⟩, hb1⟩, hb2⟩, hb3⟩, hcomb⟩
+      refine ⟨hval0, ?_⟩
+      set c0 : UCell := (c.1, 0, 0, 0, 0)
+      have hc0 : cellSum c0 ≤ 2 ^ subtreeHeight := by
+        unfold cellSum at hc ⊢; dsimp only [c0, n4Of] at *; omega
+      set scQ : ℚ := (2 : ℚ) ^ (digestBits - totalHeight) / (2 ^ forsHeight : ℚ) ^ forsTrees
+      set denQ : ℚ := ((2 ^ forsHeight : ℚ) ^ (5 * forsTrees))
+      set w0 : ℕ := lawWt forsTrees forsHeight 5 0 0
+      set w1 : ℕ := lawWt forsTrees forsHeight 5 1 0 + lawWt forsTrees forsHeight 5 1 1
+      set w2 : ℕ := lawWt forsTrees forsHeight 5 2 0 + lawWt forsTrees forsHeight 5 2 1 + lawWt forsTrees forsHeight 5 2 2
+      set w3 : ℕ := (2 ^ forsHeight) ^ (5 * forsTrees) - lawMass forsTrees forsHeight 5 3
+      set yOf : ℕ → ℝ≥0∞ := fun w =>
+        ENNReal.ofReal (κE.toReal * (lawY forsTrees 5 w 0 : ℝ) / (2 ^ forsHeight : ℝ) ^ forsTrees)
+      have h2Dy : ∀ w : ℕ, ((2 ^ digestBits : ℕ) : ℝ≥0∞) * yOf w = ENNReal.ofReal (((lawY forsTrees 5 w 0 : ℚ) * scQ : ℚ) : ℝ) := fun w => by
+        rw [← ENNReal.ofReal_natCast, ← ENNReal.ofReal_mul (Nat.cast_nonneg _)]
+        congr 1
+        have h2 := two_pow_mul_κE_toReal hHD
+        simp only [scQ, Rat.cast_mul, Rat.cast_div, Rat.cast_pow, Rat.cast_natCast, Rat.cast_ofNat]
+        push_cast
+        calc (2 : ℝ) ^ digestBits * (κE.toReal * (lawY forsTrees 5 w 0 : ℝ) / ((2 : ℝ) ^ forsHeight) ^ forsTrees)
+            = (lawY forsTrees 5 w 0 : ℝ) * (((2 : ℝ) ^ digestBits * κE.toReal) / ((2 : ℝ) ^ forsHeight) ^ forsTrees) := by ring
+          _ = (lawY forsTrees 5 w 0 : ℝ) * ((2 : ℝ) ^ (digestBits - totalHeight) / ((2 : ℝ) ^ forsHeight) ^ forsTrees) := by rw [h2]
+      have hyw_nn : ∀ w : ℕ, (0 : ℚ) ≤ (lawY forsTrees 5 w 0 : ℚ) * scQ := fun w => by unfold scQ; positivity
+      have hcap_le_price : ∀ d : Multiset View, ∑ l : Idx, varMarkCap 0 isCap5 (marksAt l d) ≤ ((2 ^ digestBits : ℕ) : ℝ≥0∞) * price d := fun d => by
+        rw [← show ∑ l : Idx, varMark 0 (marksAt l d) = ((2 ^ digestBits : ℕ) : ℝ≥0∞) * price d by
+          simpa using sum_varMark_eq hHD 0 d]
+        exact Finset.sum_le_sum fun l _ => varMarkCap_le_varMark 0 isCap5 _
+      have hbucket : ∀ (w : ℕ) (sw : ChernoffLeaf),
+          (0 ≤ sw.val ∧
+            (if thr ≤ (lawY forsTrees 5 w 0 : ℚ) * scQ then
+              if isHinge then ((lawY forsTrees 5 w 0 : ℚ) * scQ - thr) +
+                cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight 0 env c0 ≤ sw.val
+              else 1 ≤ sw.val
+            else checkChernoffLeaf digestBits totalHeight subtreeHeight forsTrees forsHeight 0 false env c0
+              (thr - (lawY forsTrees 5 w 0 : ℚ) * scQ) isHinge sw = true)) →
+          (0 : ℝ) ≤ (sw.val : ℝ) ∧
+          (if isHinge then
+            cellExpect (envMu env) c0 (fun e => ((2 ^ digestBits : ℕ) : ℝ≥0∞) * (yOf w + price e) - ENNReal.ofReal (thr : ℝ)) ≤
+              ENNReal.ofReal (sw.val : ℝ)
+          else
+            cellExpect (envMu env) c0 (fun e => if ENNReal.ofReal (thr : ℝ) < ((2 ^ digestBits : ℕ) : ℝ≥0∞) * (yOf w + price e) then 1 else 0) ≤
+              ENNReal.ofReal (sw.val : ℝ)) := by
+        intro w sw ⟨hsw0, hbw⟩
+        refine ⟨by exact_mod_cast hsw0, ?_⟩
+        set ywQ : ℚ := (lawY forsTrees 5 w 0 : ℚ) * scQ
+        have hprice_eq : ∀ e : Multiset View, ((2 ^ digestBits : ℕ) : ℝ≥0∞) * (yOf w + price e) =
+            ENNReal.ofReal (ywQ : ℝ) + ∑ l : Idx, varMark 0 (marksAt l e) := fun e => by
+          rw [mul_add, h2Dy w, ← show ∑ l : Idx, varMark 0 (marksAt l e) = ((2 ^ digestBits : ℕ) : ℝ≥0∞) * price e by
+            simpa using sum_varMark_eq hHD 0 e]
+        by_cases hty : thr ≤ ywQ
+        · rw [ite_eq_left hty] at hbw
+          cases isHinge
+          · simp only [Bool.false_eq_true, ↓reduceIte] at hbw ⊢
+            calc cellExpect (envMu env) c0 (fun e => if ENNReal.ofReal (thr : ℝ) < ((2 ^ digestBits : ℕ) : ℝ≥0∞) * (yOf w + price e) then 1 else 0)
+                ≤ cellExpect (envMu env) c0 (fun _ => 1) := cellExpect_mono _ c0 fun _ => by split_ifs <;> simp
+              _ = 1 := cellExpect_const _ c0 1
+              _ ≤ ENNReal.ofReal (sw.val : ℝ) := by rw [← ENNReal.ofReal_one]; exact ENNReal.ofReal_le_ofReal (by exact_mod_cast hbw)
+          · simp only [↓reduceIte] at hbw ⊢
+            have hd_nn : (0 : ℝ) ≤ ((ywQ - thr : ℚ) : ℝ) := by exact_mod_cast sub_nonneg.2 hty
+            have hfn_eq : (fun e => ((2 ^ digestBits : ℕ) : ℝ≥0∞) * (yOf w + price e) - ENNReal.ofReal (thr : ℝ)) =
+                fun e => ENNReal.ofReal ((ywQ - thr : ℚ) : ℝ) + ∑ l : Idx, varMark 0 (marksAt l e) := funext fun e => by
+              rw [hprice_eq e]
+              have hyw_eq : ENNReal.ofReal (ywQ : ℝ) = ENNReal.ofReal ((ywQ - thr : ℚ) : ℝ) + ENNReal.ofReal (thr : ℝ) := by
+                rw [← ENNReal.ofReal_add hd_nn (by exact_mod_cast hthr0)]
+                congr 1; rw [Rat.cast_sub]; ring
+              rw [hyw_eq, add_right_comm, ENNReal.add_sub_cancel_right ENNReal.ofReal_ne_top]
+            rw [hfn_eq, cellExpect_add, cellExpect_const]
+            refine (add_le_add le_rfl (cellExpect_varMark_le hp 0 hc0)).trans ?_
+            have hm_nn : (0 : ℝ) ≤ (cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight 0 env c0 : ℝ) := by
+              have h0 := cellExpect_varMark_le hp 0 hc0
+              by_contra hlt; push Not at hlt
+              rw [ENNReal.ofReal_eq_zero.2 hlt.le] at h0
+              have hm0 : cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight 0 env c0 < 0 := by exact_mod_cast hlt
+              unfold cellMeanHi at hm0
+              have hnn_sm : (0 : ℚ) ≤ ((List.range (smCutQ c0)).map fun n =>
+                  (env.pW.getD n 0 / envPSmLo env c0) * varM1Hi digestBits totalHeight forsTrees forsHeight 0 n).sum := by
+                refine List.sum_nonneg fun x hx => ?_
+                rcases List.mem_map.1 hx with ⟨n, hn, rfl⟩
+                have hn5 : n < 5 := lt_of_lt_of_le (List.mem_range.1 hn) (smCut_le5 c0)
+                exact mul_nonneg (div_nonneg (hp.hpW_nn n (by omega)) (envPSmLo_pos_raw hp.hpSmLo_pos hp.hpSm3Lo_pos c0).le)
+                  (varM1Hi_nonneg _ _ _ _ 0 n)
+              have : (0 : ℚ) ≤ (n4OfQ c0 : ℚ) * varM1Hi digestBits totalHeight forsTrees forsHeight 0 4 +
+                  (c0.2.1 : ℚ) * varM1Hi digestBits totalHeight forsTrees forsHeight 0 5 +
+                  (c0.2.2.1 : ℚ) * varM1Hi digestBits totalHeight forsTrees forsHeight 0 6 +
+                  (c0.2.2.2.1 : ℚ) * varM1Hi digestBits totalHeight forsTrees forsHeight 0 7 +
+                  (c0.2.2.2.2 : ℚ) * varM1Hi digestBits totalHeight forsTrees forsHeight 0 8 +
+                  ((2 ^ subtreeHeight - cellSumQ c0 : ℕ) : ℚ) * ((List.range (smCutQ c0)).map fun n =>
+                    (env.pW.getD n 0 / envPSmLo env c0) * varM1Hi digestBits totalHeight forsTrees forsHeight 0 n).sum :=
+                add_nonneg (add_nonneg (add_nonneg (add_nonneg (add_nonneg
+                  (mul_nonneg (Nat.cast_nonneg _) (varM1Hi_nonneg _ _ _ _ 0 4))
+                  (mul_nonneg (Nat.cast_nonneg _) (varM1Hi_nonneg _ _ _ _ 0 5)))
+                  (mul_nonneg (Nat.cast_nonneg _) (varM1Hi_nonneg _ _ _ _ 0 6)))
+                  (mul_nonneg (Nat.cast_nonneg _) (varM1Hi_nonneg _ _ _ _ 0 7)))
+                  (mul_nonneg (Nat.cast_nonneg _) (varM1Hi_nonneg _ _ _ _ 0 8)))
+                  (mul_nonneg (Nat.cast_nonneg _) hnn_sm)
+              linarith
+            rw [← ENNReal.ofReal_add hd_nn hm_nn, ← Rat.cast_add]
+            exact ENNReal.ofReal_le_ofReal (by exact_mod_cast hbw)
+        · rw [ite_eq_right hty] at hbw
+          have hy_lt : ywQ < thr := lt_of_not_ge hty
+          have hsub_nn : (0 : ℝ) ≤ ((thr - ywQ : ℚ) : ℝ) := by exact_mod_cast sub_nonneg.2 hy_lt.le
+          have hlf := (checkChernoffLeaf_sound hHD hk4 hb32 0 false hp hc0 (thr - ywQ) isHinge sw hbw).2
+          cases isHinge
+          · simp only [Bool.false_eq_true, ↓reduceIte, varMarkCap_false] at hlf ⊢
+            have hfn_eq : (fun e => if ENNReal.ofReal (thr : ℝ) < ((2 ^ digestBits : ℕ) : ℝ≥0∞) * (yOf w + price e) then (1 : ℝ≥0∞) else 0) =
+                fun e => if ENNReal.ofReal ((thr - ywQ : ℚ) : ℝ) < ∑ l : Idx, varMark 0 (marksAt l e) then 1 else 0 := funext fun e => by
+              rw [hprice_eq e]
+              have hthr_eq : ENNReal.ofReal (thr : ℝ) = ENNReal.ofReal (ywQ : ℝ) + ENNReal.ofReal ((thr - ywQ : ℚ) : ℝ) := by
+                rw [← ENNReal.ofReal_add (by exact_mod_cast hyw_nn w) hsub_nn]
+                congr 1; rw [Rat.cast_sub]; ring
+              rw [hthr_eq, ENNReal.add_lt_add_iff_left ENNReal.ofReal_ne_top]
+            rw [hfn_eq]; exact hlf
+          · simp only [↓reduceIte, varMarkCap_false] at hlf ⊢
+            have hfn_eq : (fun e => ((2 ^ digestBits : ℕ) : ℝ≥0∞) * (yOf w + price e) - ENNReal.ofReal (thr : ℝ)) =
+                fun e => (∑ l : Idx, varMark 0 (marksAt l e)) - ENNReal.ofReal ((thr - ywQ : ℚ) : ℝ) := funext fun e => by
+              rw [hprice_eq e]
+              have hthr_eq : ENNReal.ofReal (thr : ℝ) = ENNReal.ofReal (ywQ : ℝ) + ENNReal.ofReal ((thr - ywQ : ℚ) : ℝ) := by
+                rw [← ENNReal.ofReal_add (by exact_mod_cast hyw_nn w) hsub_nn]
+                congr 1; rw [Rat.cast_sub]; ring
+              rw [hthr_eq, ← tsub_tsub, add_comm (ENNReal.ofReal (ywQ : ℝ)),
+                ENNReal.add_sub_cancel_right ENNReal.ofReal_ne_top]
+            rw [hfn_eq]; exact hlf
+      have hunpack : ∀ (w : ℕ) (sw : ChernoffLeaf),
+          (0 ≤ sw.val ∧
+            (if thr ≤ (lawY forsTrees 5 w 0 : ℚ) * scQ then
+              if isHinge then decide (((lawY forsTrees 5 w 0 : ℚ) * scQ - thr) +
+                cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight 0 env c0 ≤ sw.val)
+              else decide (1 ≤ sw.val)
+            else checkChernoffLeaf digestBits totalHeight subtreeHeight forsTrees forsHeight 0 false env c0
+              (thr - (lawY forsTrees 5 w 0 : ℚ) * scQ) isHinge sw) = true) →
+          (0 ≤ sw.val ∧
+            (if thr ≤ (lawY forsTrees 5 w 0 : ℚ) * scQ then
+              if isHinge then ((lawY forsTrees 5 w 0 : ℚ) * scQ - thr) +
+                cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight 0 env c0 ≤ sw.val
+              else 1 ≤ sw.val
+            else checkChernoffLeaf digestBits totalHeight subtreeHeight forsTrees forsHeight 0 false env c0
+              (thr - (lawY forsTrees 5 w 0 : ℚ) * scQ) isHinge sw = true)) := by
+        intro w sw h
+        refine ⟨h.1, ?_⟩
+        split_ifs at h ⊢
+        · exact of_decide_eq_true h.2
+        · exact of_decide_eq_true h.2
+        · exact h.2
+      have hb0' := hbucket 0 s0 (hunpack 0 s0 hb0)
+      have hb1' := hbucket 1 s1 (hunpack 1 s1 hb1)
+      have hb2' := hbucket 2 s2 (hunpack 2 s2 hb2)
+      have hb3' := hbucket 3 s3 (hunpack 3 s3 hb3)
+      have hden_pos : (0 : ℝ) < (denQ : ℝ) := by unfold denQ; positivity
+      have hcombine : ∀ (Φ : ℝ≥0∞ → ℝ≥0∞), Monotone Φ → (∀ y, y ≠ ⊤ → Φ y ≠ ⊤) →
+          cellExpect (envMu env) c0 (fun e => Φ (yOf 0 + price e)) ≤ ENNReal.ofReal (s0.val : ℝ) →
+          cellExpect (envMu env) c0 (fun e => Φ (yOf 1 + price e)) ≤ ENNReal.ofReal (s1.val : ℝ) →
+          cellExpect (envMu env) c0 (fun e => Φ (yOf 2 + price e)) ≤ ENNReal.ofReal (s2.val : ℝ) →
+          cellExpect (envMu env) c0 (fun e => Φ (yOf 3 + price e)) ≤ ENNReal.ofReal (s3.val : ℝ) →
+          cellExpect (envMu env) c (fun d => Φ (price d)) ≤ ENNReal.ofReal (val : ℝ) := by
+        intro Φ hΦ hΦ_nt hs0 hs1 hs2 hs3
+        refine (cellExpect_split5_le (envMu env) c hc h5 h6 h7 h8 (by omega) Φ hΦ hΦ_nt).trans ?_
+        refine (add_le_add (add_le_add (add_le_add
+          (mul_le_mul_right hs0 _) (mul_le_mul_right hs1 _)) (mul_le_mul_right hs2 _)) (mul_le_mul_right hs3 _)).trans ?_
+        have hdenR : ((2 ^ forsHeight : ℝ) ^ (5 * forsTrees)) = (denQ : ℝ) := by simp [denQ]
+        rw [hdenR]
+        rw [← ENNReal.ofReal_mul (div_nonneg (Nat.cast_nonneg _) hden_pos.le),
+          ← ENNReal.ofReal_mul (div_nonneg (Nat.cast_nonneg _) hden_pos.le),
+          ← ENNReal.ofReal_mul (div_nonneg (Nat.cast_nonneg _) hden_pos.le),
+          ← ENNReal.ofReal_mul (div_nonneg (Nat.cast_nonneg _) hden_pos.le),
+          ← ENNReal.ofReal_add (mul_nonneg (div_nonneg (Nat.cast_nonneg _) hden_pos.le) hb0'.1) (mul_nonneg (div_nonneg (Nat.cast_nonneg _) hden_pos.le) hb1'.1),
+          ← ENNReal.ofReal_add (add_nonneg (mul_nonneg (div_nonneg (Nat.cast_nonneg _) hden_pos.le) hb0'.1) (mul_nonneg (div_nonneg (Nat.cast_nonneg _) hden_pos.le) hb1'.1)) (mul_nonneg (div_nonneg (Nat.cast_nonneg _) hden_pos.le) hb2'.1),
+          ← ENNReal.ofReal_add (add_nonneg (add_nonneg (mul_nonneg (div_nonneg (Nat.cast_nonneg _) hden_pos.le) hb0'.1) (mul_nonneg (div_nonneg (Nat.cast_nonneg _) hden_pos.le) hb1'.1)) (mul_nonneg (div_nonneg (Nat.cast_nonneg _) hden_pos.le) hb2'.1)) (mul_nonneg (div_nonneg (Nat.cast_nonneg _) hden_pos.le) hb3'.1)]
+        refine ENNReal.ofReal_le_ofReal ?_
+        have hcombR : (((w0 : ℚ) * s0.val + (w1 : ℚ) * s1.val + (w2 : ℚ) * s2.val + (w3 : ℚ) * s3.val) / denQ : ℝ) ≤ (val : ℝ) := by
+          exact_mod_cast hcomb
+        calc _ = (((w0 : ℝ) * (s0.val : ℝ) + (w1 : ℝ) * (s1.val : ℝ) + (w2 : ℝ) * (s2.val : ℝ) + (w3 : ℝ) * (s3.val : ℝ)) / (denQ : ℝ)) := by ring
+          _ ≤ (val : ℝ) := by simpa only [Rat.cast_div, Rat.cast_add, Rat.cast_mul, Rat.cast_natCast] using hcombR
+      cases isHinge
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hb0' hb1' hb2' hb3' ⊢
+        set Φ : ℝ≥0∞ → ℝ≥0∞ := fun p => if ENNReal.ofReal (thr : ℝ) < ((2 ^ digestBits : ℕ) : ℝ≥0∞) * p then 1 else 0
+        have hΦ : Monotone Φ := fun a b hab => by
+          dsimp only [Φ]; split_ifs with h1 h2
+          · exact le_rfl
+          · exact absurd (lt_of_lt_of_le h1 (mul_le_mul_right hab _)) h2
+          · exact bot_le
+          · exact le_rfl
+        have hΦ_nt : ∀ y, y ≠ ⊤ → Φ y ≠ ⊤ := fun _ _ => by dsimp only [Φ]; split_ifs <;> simp
+        refine (cellExpect_mono _ c fun d => ?_).trans (hcombine Φ hΦ hΦ_nt hb0'.2 hb1'.2 hb2'.2 hb3'.2)
+        dsimp only [Φ]; split_ifs with h1 h2
+        · exact le_rfl
+        · exact absurd (lt_of_lt_of_le h1 (hcap_le_price d)) h2
+        · exact bot_le
+        · exact le_rfl
+      · simp only [↓reduceIte] at hb0' hb1' hb2' hb3' ⊢
+        set Φ : ℝ≥0∞ → ℝ≥0∞ := fun p => ((2 ^ digestBits : ℕ) : ℝ≥0∞) * p - ENNReal.ofReal (thr : ℝ)
+        have hΦ : Monotone Φ := fun a b hab => tsub_le_tsub_right (mul_le_mul_right hab _) _
+        have hΦ_nt : ∀ y, y ≠ ⊤ → Φ y ≠ ⊤ := fun y hy =>
+          ne_top_of_le_ne_top (ENNReal.mul_ne_top (ENNReal.natCast_ne_top _) hy) tsub_le_self
+        refine (cellExpect_mono _ c fun d => tsub_le_tsub_right (hcap_le_price d) _).trans
+          (hcombine Φ hΦ hΦ_nt hb0'.2 hb1'.2 hb2'.2 hb3'.2)
+
 theorem checkHingeTable_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4 ≤ forsTrees)
     (hb32 : 2 ^ subtreeHeight < 2 ^ 32)
-    (var : ℕ) {env : PoisEnvCert} (hp : PoisEnvProps env) (tab : HingeTableCert)
-    (hok : checkHingeTable digestBits totalHeight subtreeHeight forsTrees forsHeight var env tab = true) :
+    (var : ℕ) (isCap5 : Bool) {env : PoisEnvCert} (hp : PoisEnvProps env) (tab : HingeTableCert)
+    (hok : checkHingeTable digestBits totalHeight subtreeHeight forsTrees forsHeight var isCap5 env tab = true) :
     (0 : ℚ) ≤ tab.thr ∧ tab.certs.length = env.cells.length ∧
     ∀ i < env.cells.length,
       let ch := tab.certs.getD i defChernoff
       (0 : ℚ) ≤ ch.val ∧
       cellExpect (envMu env) (env.cells.getD i defUCell)
-        (fun d => (∑ l : Idx, varMark var (marksAt l d)) - ENNReal.ofReal (tab.thr : ℝ)) ≤
+        (fun d => (∑ l : Idx, varMarkCap var isCap5 (marksAt l d)) - ENNReal.ofReal (tab.thr : ℝ)) ≤
         ENNReal.ofReal (ch.val : ℝ) := by
   unfold checkHingeTable at hok
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hok
@@ -2459,7 +3012,7 @@ theorem checkHingeTable_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 :
   have hci := list_all_range_iff.1 hall i hi
   have hc_sum : cellSum (env.cells.getD i defUCell) ≤ 2 ^ subtreeHeight := by
     rw [List.getD_eq_getElem _ _ hi]; exact hp.hcells_sum _ (List.getElem_mem hi)
-  simpa using checkChernoff_sound hHD hk4 hb32 var hp hc_sum tab.thr true _ hci
+  simpa using checkChernoff_sound hHD hk4 hb32 var isCap5 hp hc_sum tab.thr true _ hci
 
 theorem checkProbTable_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4 ≤ forsTrees)
     (hb32 : 2 ^ subtreeHeight < 2 ^ 32)
@@ -2479,7 +3032,7 @@ theorem checkProbTable_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 
   have hci := list_all_range_iff.1 hall i hi
   have hc_sum : cellSum (env.cells.getD i defUCell) ≤ 2 ^ subtreeHeight := by
     rw [List.getD_eq_getElem _ _ hi]; exact hp.hcells_sum _ (List.getElem_mem hi)
-  simpa using checkChernoff_sound hHD hk4 hb32 var hp hc_sum tab.thr false _ hci
+  simpa [varMarkCap_false] using checkChernoff_sound hHD hk4 hb32 var false hp hc_sum tab.thr false _ hci
 
 theorem checkDeltaCand_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4 ≤ forsTrees)
     (hb32 : 2 ^ subtreeHeight < 2 ^ 32) (hnb : neighborBound + 1 = 1561)
@@ -2507,8 +3060,8 @@ theorem checkDeltaCand_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 
   have hc_sum : cellSum c ≤ 2 ^ subtreeHeight := by
     rw [show c = envD.cells[dc.cellIdx]'hidx from List.getD_eq_getElem _ _ hidx]
     exact hpD.hcells_sum _ (List.getElem_mem hidx)
-  have ⟨hpCut0, hpCut⟩ := checkChernoff_sound hHD hk4 hb32 0 hpD hc_sum (2 - dc.rEff) false dc.pCut hpCut_ok
-  simp only [Bool.false_eq_true, ↓reduceIte] at hpCut
+  have ⟨hpCut0, hpCut⟩ := checkChernoff_sound hHD hk4 hb32 0 false hpD hc_sum (2 - dc.rEff) false dc.pCut hpCut_ok
+  simp only [Bool.false_eq_true, ↓reduceIte, varMarkCap_false] at hpCut
   set S_e : ℝ≥0∞ := ((2 ^ digestBits : ℕ) : ℝ≥0∞)
   have hS_pos : S_e ≠ 0 := by positivity
   have hS_nt : S_e ≠ ⊤ := ENNReal.natCast_ne_top _
@@ -3136,8 +3689,8 @@ theorem excCells_term_nonneg {p a0 : ℚ} (xLo : ℕ) (hp : (0 : ℝ) ≤ p) (ha
       linarith
     · norm_num
 
-/-- Bound on `startVal wbar (excFn x) x / (2 * x * ν)` from `excTab` and `envE`. -/
-theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
+/-- Bound on `startVal wbar (if isCap5 then excFnCap5 x else excFn x) x / (2 * x * ν)` from `excTab` and `envE`. -/
+theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits) (isCap5 : Bool)
     {envE : PoisEnvCert} (hpE : PoisEnvProps envE)
     {excTab : HingeTableCert}
     (_htab_len : excTab.certs.length = envE.cells.length)
@@ -3145,7 +3698,7 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
       let ch := excTab.certs.getD i defChernoff
       (0 : ℚ) ≤ ch.val ∧
       cellExpect (envMu envE) (envE.cells.getD i defUCell)
-        (fun d => (∑ l : Idx, varMark 0 (marksAt l d)) - ENNReal.ofReal (excTab.thr : ℝ)) ≤
+        (fun d => (∑ l : Idx, varMarkCap 0 isCap5 (marksAt l d)) - ENNReal.ofReal (excTab.thr : ℝ)) ≤
         ENNReal.ofReal (ch.val : ℝ))
     {xLo xHi x : ℕ} (hxLo : 1 ≤ xLo) (hleLo : xLo ≤ x) (hleHi : x ≤ xHi) (h2x : 2 * xHi < 2 ^ digestBits)
     {wbar : ℝ≥0∞} (hwbar : wbar ≤ 1)
@@ -3172,8 +3725,26 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
       p * (if lin ≤ expB then lin else expB)).sum
     let excRest : ℚ := if bLoUb * envE.restProb ≤ uLo * envE.restP then bLoUb * envE.restProb else uLo * envE.restP
     let excRat : ℚ := ((bLoUb * excCells + excRest) / (1 - envE.tail) + binE) / (2 * uLo)
-    startVal wbar (excFn x) x ≤ (2 * (x : ℝ≥0∞) * ν) * ENNReal.ofReal (excRat : ℝ) := by
+    startVal wbar (if isCap5 then excFnCap5 x else excFn x) x ≤ (2 * (x : ℝ≥0∞) * ν) * ENNReal.ofReal (excRat : ℝ) := by
   intro S uLo bLoUb binE excCells excRest excRat
+  set fExc : Multiset View → ℝ≥0∞ := if isCap5 then excFnCap5 x else excFn x
+  set pExc : Multiset View → ℝ≥0∞ := if isCap5 then priceCap5 else price
+  have hfExc_mono : Monotone' fExc := by cases isCap5 <;> [exact excFn_mono x; exact excFnCap5_mono x]
+  have hfExc_le1 : ∀ d, fExc d ≤ 1 := by cases isCap5 <;> [exact excFn_le_one x; exact excFnCap5_le_one x]
+  have hfExc_symm : IndexSymm fExc := by cases isCap5 <;> [exact excFn_indexSymm x; exact excFnCap5_indexSymm x]
+  have hfExc_le_exc : ∀ d, fExc d ≤ excFn x d := fun d => by
+    cases isCap5
+    · exact le_rfl
+    · unfold fExc excFnCap5 excFn
+      exact tsub_le_tsub_right (tsub_le_tsub_left (pow_le_pow_left' (tsub_le_tsub_left (priceCap5_le_price d) 1) x) 1) _
+  have hpExc_le1 : ∀ d, pExc d ≤ 1 := fun d => by
+    cases isCap5
+    · exact price_le_one d
+    · exact (priceCap5_le_price d).trans (price_le_one d)
+  have hsum_pExc : ∀ d, ∑ l : Idx, varMarkCap 0 isCap5 (marksAt l d) = ((2 ^ digestBits : ℕ) : ℝ≥0∞) * pExc d := fun d => by
+    cases isCap5
+    · simpa [pExc, varMarkCap_false] using sum_varMark_eq hHD 0 d
+    · exact sum_varMarkCap_eq hHD d
   have hxS : (x : ℝ) < spaceReal := by
     unfold spaceReal; exact_mod_cast (by omega : x < 2 ^ digestBits)
   have hxLoS : (xLo : ℝ) < spaceReal := lt_of_le_of_lt (by exact_mod_cast hleLo) hxS
@@ -3186,9 +3757,9 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
   have h1t_pos : (0 : ℝ) < 1 - (envE.tail : ℝ) := by
     have hlt1 : (envE.tail : ℝ) < 1 := by exact_mod_cast hpE.htail_lt1
     linarith
-  -- Step 1: Monotone Poissonization for `excFn x`
+  -- Step 1: Monotone Poissonization for `fExc`
   have hpois := startVal_le_poisIID_mono_mul wbar hwbar x envE.kMax (envMu envE) hμ_pos
-    (excFn_mono x) (excFn_le_one x) hpE.hpois_tail ht1
+    hfExc_mono hfExc_le1 hpE.hpois_tail ht1
   -- Step 2: Upper bound on `budget 0 x`
   have hbUb : budget 0 x ≤ ENNReal.ofReal (bLoUb : ℝ) := by
     refine (budget_zero_anti hleLo hxS).trans ((budget_zero_le_exp xLo hxLoS).trans (ENNReal.ofReal_le_ofReal ?_))
@@ -3207,7 +3778,7 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
       have : (xLo : ℝ) < (S : ℝ) := by rw [← hsp_eq]; exact hxLoS
       simp only [uLo, Rat.cast_div, Rat.cast_natCast]; rw [sub_nonneg, div_le_one hS_pos]; linarith
     simp only [bLoUb, Rat.cast_div, Rat.cast_sub, Rat.cast_one]; exact div_nonneg h1u_nn (by linarith)
-  -- Step 3: Cell decomposition of `poisIID (envMu envE) (avgK (excFn x)) 0`
+  -- Step 3: Cell decomposition of `poisIID (envMu envE) (avgK fExc) 0`
   have hBpow := budget_zero_le_pow_bStar hxLo hleLo hxS hb0 hbS hc0 harg hchk
   have hS_e_pos : ((2 ^ digestBits : ℕ) : ℝ≥0∞) ≠ 0 := by positivity
   have hS_e_nt : ((2 ^ digestBits : ℕ) : ℝ≥0∞) ≠ ⊤ := ENNReal.natCast_ne_top _
@@ -3222,7 +3793,7 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
       rw [mul_one_div, div_lt_one hS_pos]; unfold S; exact_mod_cast hbS)
   have hcell_bound : ∀ i < envE.cells.length,
       cellProb (envMu envE) (envE.cells.getD i defUCell) *
-        cellExpect (envMu envE) (envE.cells.getD i defUCell) (excFn x) ≤
+        cellExpect (envMu envE) (envE.cells.getD i defUCell) fExc ≤
       ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * (bLoUb : ℝ) *
         (let p := envE.cellP.getD i 0
          let h := (excTab.certs.getD i defChernoff).val
@@ -3245,8 +3816,8 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
     have ha0_lt1Q : a0Q < 1 := (div_lt_one (sub_pos.2 hbS)).2 (ha0lt i hi)
     have ha0_nn : (0 : ℝ) ≤ a0Q := by exact_mod_cast ha0_nnQ
     have ha0_lt1 : (a0Q : ℝ) < 1 := by exact_mod_cast ha0_lt1Q
-    -- Jensen on `excFn_le_budget_hinge`
-    have hratio_le : cellExpect (envMu envE) c (fun d => (price d - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
+    -- Jensen on `excFn_le_budget_hinge` / `excFnCap5_le_budget_hinge`
+    have hratio_le : cellExpect (envMu envE) c (fun d => (pExc d - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
         (1 - ENNReal.ofReal (excTab.thr : ℝ) * ν)) ≤ ENNReal.ofReal (a0Q : ℝ) := by
       have h1b_eq : 1 - ENNReal.ofReal (excTab.thr : ℝ) * ν = ENNReal.ofReal ((S : ℝ) - (excTab.thr : ℝ)) * ν := by
         have h1 : (1 : ℝ≥0∞) = ENNReal.ofReal (S : ℝ) * ν := by
@@ -3255,22 +3826,22 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
           rw [this, hS_mul_ν]
         have hν_nt : ν ≠ ⊤ := by rw [hν_eq]; exact ENNReal.inv_ne_top.2 hS_e_pos
         rw [h1, ← ENNReal.sub_mul (fun _ _ => hν_nt), ← ENNReal.ofReal_sub (S : ℝ) (by exact_mod_cast hb0)]
-      have hfun : (fun d => (price d - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
+      have hfun : (fun d => (pExc d - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
             (1 - ENNReal.ofReal (excTab.thr : ℝ) * ν)) =
           fun d => (ENNReal.ofReal ((S : ℝ) - (excTab.thr : ℝ)))⁻¹ *
-            ((∑ l : Idx, varMark 0 (marksAt l d)) - ENNReal.ofReal (excTab.thr : ℝ)) := by
+            ((∑ l : Idx, varMarkCap 0 isCap5 (marksAt l d)) - ENNReal.ofReal (excTab.thr : ℝ)) := by
         funext d
-        rw [sum_varMark_eq hHD 0 d]; simp only [↓reduceIte]
+        rw [hsum_pExc d]
         have hν_pos : ν ≠ 0 := by rw [hν_eq]; exact ENNReal.inv_ne_zero.2 hS_e_nt
         have hν_nt : ν ≠ ⊤ := by rw [hν_eq]; exact ENNReal.inv_ne_top.2 hS_e_pos
         rw [h1b_eq]
-        calc (price d - ENNReal.ofReal (excTab.thr : ℝ) * ν) / (ENNReal.ofReal ((S : ℝ) - (excTab.thr : ℝ)) * ν)
-            = (((2 ^ digestBits : ℕ) : ℝ≥0∞) * price d * ν - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
+        calc (pExc d - ENNReal.ofReal (excTab.thr : ℝ) * ν) / (ENNReal.ofReal ((S : ℝ) - (excTab.thr : ℝ)) * ν)
+            = (((2 ^ digestBits : ℕ) : ℝ≥0∞) * pExc d * ν - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
                 (ENNReal.ofReal ((S : ℝ) - (excTab.thr : ℝ)) * ν) := by
-              rw [mul_comm (((2 ^ digestBits : ℕ) : ℝ≥0∞)) (price d), mul_assoc, hS_mul_ν, mul_one]
-          _ = ((((2 ^ digestBits : ℕ) : ℝ≥0∞) * price d - ENNReal.ofReal (excTab.thr : ℝ)) * ν) /
+              rw [mul_comm (((2 ^ digestBits : ℕ) : ℝ≥0∞)) (pExc d), mul_assoc, hS_mul_ν, mul_one]
+          _ = ((((2 ^ digestBits : ℕ) : ℝ≥0∞) * pExc d - ENNReal.ofReal (excTab.thr : ℝ)) * ν) /
                 (ENNReal.ofReal ((S : ℝ) - (excTab.thr : ℝ)) * ν) := by rw [ENNReal.sub_mul (fun _ _ => hν_nt)]
-          _ = (((2 ^ digestBits : ℕ) : ℝ≥0∞) * price d - ENNReal.ofReal (excTab.thr : ℝ)) /
+          _ = (((2 ^ digestBits : ℕ) : ℝ≥0∞) * pExc d - ENNReal.ofReal (excTab.thr : ℝ)) /
                 ENNReal.ofReal ((S : ℝ) - (excTab.thr : ℝ)) := ENNReal.mul_div_mul_right _ _ hν_pos hν_nt
           _ = _ := by rw [div_eq_mul_inv, mul_comm]
       rw [hfun, cellExpect_const_mul]
@@ -3278,25 +3849,31 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
         _ = ENNReal.ofReal (a0Q : ℝ) := by
             rw [mul_comm, ← div_eq_mul_inv, ← ENNReal.ofReal_div_of_pos hSb_pos]; congr 1
             simp only [a0Q, Rat.cast_div, Rat.cast_sub]
-    have hjen : cellExpect (envMu envE) c (excFn x) ≤
+    have hjen : cellExpect (envMu envE) c fExc ≤
         budget 0 x * (1 - (1 - ENNReal.ofReal (a0Q : ℝ)) ^ x) := by
-      calc cellExpect (envMu envE) c (excFn x)
+      have hfExc_hinge : ∀ d, fExc d ≤ budget 0 x *
+          (1 - (1 - (pExc d - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
+            (1 - ENNReal.ofReal (excTab.thr : ℝ) * ν)) ^ x) := fun d => by
+        cases isCap5
+        · exact excFn_le_budget_hinge hxS hbStar_lt1 hBpow d
+        · exact excFnCap5_le_budget_hinge hxS hbStar_lt1 hBpow d
+      calc cellExpect (envMu envE) c fExc
           ≤ cellExpect (envMu envE) c (fun d => budget 0 x *
-              (1 - (1 - (price d - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
+              (1 - (1 - (pExc d - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
                 (1 - ENNReal.ofReal (excTab.thr : ℝ) * ν)) ^ x)) :=
-            cellExpect_mono _ c fun d => excFn_le_budget_hinge hxS hbStar_lt1 hBpow d
+            cellExpect_mono _ c hfExc_hinge
         _ = budget 0 x * cellExpect (envMu envE) c (fun d =>
-              1 - (1 - (price d - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
+              1 - (1 - (pExc d - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
                 (1 - ENNReal.ofReal (excTab.thr : ℝ) * ν)) ^ x) := cellExpect_const_mul _ c _ _
         _ ≤ budget 0 x * (1 - (1 - cellExpect (envMu envE) c (fun d =>
-              (price d - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
+              (pExc d - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
                 (1 - ENNReal.ofReal (excTab.thr : ℝ) * ν))) ^ x) := by
-            have hle1 : ∀ d, (price d - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
+            have hle1 : ∀ d, (pExc d - ENNReal.ofReal (excTab.thr : ℝ) * ν) /
                 (1 - ENNReal.ofReal (excTab.thr : ℝ) * ν) ≤ 1 := fun d => by
               have hpos : 1 - ENNReal.ofReal (excTab.thr : ℝ) * ν ≠ 0 := (tsub_pos_of_lt hbStar_lt1).ne'
               have hnt : 1 - ENNReal.ofReal (excTab.thr : ℝ) * ν ≠ ⊤ := ne_top_of_le_ne_top ENNReal.one_ne_top tsub_le_self
               rw [ENNReal.div_le_iff_le_mul (Or.inl hpos) (Or.inl hnt), one_mul]
-              exact tsub_le_tsub_right (price_le_one d) _
+              exact tsub_le_tsub_right (hpExc_le1 d) _
             exact mul_le_mul_right (cellExpect_jensen_one_sub_pow (envMu envE) c hle1 x) _
         _ ≤ budget 0 x * (1 - (1 - ENNReal.ofReal (a0Q : ℝ)) ^ x) :=
             mul_le_mul_right (tsub_le_tsub_left (pow_le_pow_left' (tsub_le_tsub_left hratio_le 1) x) 1) _
@@ -3349,13 +3926,13 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
         positivity
       exact (mul_nonneg_iff_of_pos_left hpos).1 (h1.trans hpow_le)
     have hp_nn : (0 : ℝ) ≤ envE.cellP.getD i 0 := env_cellP_nonneg hpE hi
-    have hjen2 : cellExpect (envMu envE) c (excFn x) ≤
+    have hjen2 : cellExpect (envMu envE) c fExc ≤
         ENNReal.ofReal (bLoUb : ℝ) * ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * ((if linQ ≤ expBQ then linQ else expBQ : ℚ) : ℝ)) := by
       refine hjen.trans (mul_le_mul' hbUb ?_)
       rw [← ENNReal.ofReal_one, ← ENNReal.ofReal_sub 1 ha0_nn, ← ENNReal.ofReal_pow (by linarith),
         ← ENNReal.ofReal_sub 1 (pow_nonneg (by linarith) x)]
       exact ENNReal.ofReal_le_ofReal hpow_le
-    calc cellProb (envMu envE) c * cellExpect (envMu envE) c (excFn x)
+    calc cellProb (envMu envE) c * cellExpect (envMu envE) c fExc
         ≤ ENNReal.ofReal (envE.cellP.getD i 0 : ℝ) *
             (ENNReal.ofReal (bLoUb : ℝ) * ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * ((if linQ ≤ expBQ then linQ else expBQ : ℚ) : ℝ))) :=
           mul_le_mul' (hpE.hcellP_ge i hi) hjen2
@@ -3364,27 +3941,27 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
           rw [← ENNReal.ofReal_mul hbUb_nn, ← ENNReal.ofReal_mul hp_nn]
           congr 1; simp only [Rat.cast_mul]; ring
   -- Step 4: Rest bound
-  have hrest_le : poisIID (envMu envE) (fun k => if ∀ c ∈ envE.cells.toFinset, ¬isCell c k then avgK (excFn x) k else 0) 0 ≤
+  have hrest_le : poisIID (envMu envE) (fun k => if ∀ c ∈ envE.cells.toFinset, ¬isCell c k then avgK fExc k else 0) 0 ≤
       ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * (excRest : ℝ)) := by
-    have h1 : poisIID (envMu envE) (fun k => if ∀ c ∈ envE.cells.toFinset, ¬isCell c k then avgK (excFn x) k else 0) 0 ≤
+    have h1 : poisIID (envMu envE) (fun k => if ∀ c ∈ envE.cells.toFinset, ¬isCell c k then avgK fExc k else 0) 0 ≤
         ENNReal.ofReal ((bLoUb * envE.restProb : ℚ) : ℝ) := by
-      have hB_le : ∀ d, excFn x d ≤ budget 0 x := fun d => by
+      have hB_le : ∀ d, fExc d ≤ budget 0 x := fun d => (hfExc_le_exc d).trans (by
         unfold excFn; have hB1 : budget 0 x ≤ 1 := budget_le_one 0 x (by simpa using hxS)
-        have hB_nt : budget 0 x ≠ ⊤ := ne_top_of_le_ne_top ENNReal.one_ne_top hB1
         calc (1 - (1 - price d) ^ x) - (1 - budget 0 x) ≤ 1 - (1 - budget 0 x) := tsub_le_tsub_right tsub_le_self _
-          _ = budget 0 x := ENNReal.sub_sub_cancel ENNReal.one_ne_top hB1
+          _ = budget 0 x := ENNReal.sub_sub_cancel ENNReal.one_ne_top hB1)
       refine (poisIID_rest_le_const (envMu envE) hB_le envE.cells hpE.hcells_sum hpE.hcells_disj).trans ?_
       refine (mul_le_mul' hbUb hpE.hrestProb).trans (le_of_eq ?_)
       rw [← ENNReal.ofReal_mul hbUb_nn, Rat.cast_mul]
-    have h2 : poisIID (envMu envE) (fun k => if ∀ c ∈ envE.cells.toFinset, ¬isCell c k then avgK (excFn x) k else 0) 0 ≤
+    have h2 : poisIID (envMu envE) (fun k => if ∀ c ∈ envE.cells.toFinset, ¬isCell c k then avgK fExc k else 0) 0 ≤
         ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * ((uLo * envE.restP : ℚ) : ℝ)) := by
       have hsum_nt : (∑ c ∈ envE.cells.toFinset, cellProb (envMu envE) c *
           cellExpect (envMu envE) c (fun d => ((2 ^ digestBits : ℕ) : ℝ≥0∞) * price d)) ≠ ⊤ := by
         have hdecomp := poisIID_cell_decomp (envMu envE)
           (indexSymm_of_price_pair fun P _ => ((2 ^ digestBits : ℕ) : ℝ≥0∞) * P) envE.cells hpE.hcells_sum hpE.hcells_disj
         exact ne_top_of_le_ne_top ENNReal.ofReal_ne_top ((le_self_add.trans hdecomp.symm.le).trans hpE.hmeanPTot)
-      have hlin : ∀ d, excFn x d ≤ ((x : ℝ≥0∞) * ν) * (((2 ^ digestBits : ℕ) : ℝ≥0∞) * price d) := fun d => by
-        calc excFn x d ≤ (x : ℝ≥0∞) * price d := excFn_le_x_mul_price x d
+      have hlin : ∀ d, fExc d ≤ ((x : ℝ≥0∞) * ν) * (((2 ^ digestBits : ℕ) : ℝ≥0∞) * price d) := fun d => by
+        calc fExc d ≤ excFn x d := hfExc_le_exc d
+          _ ≤ (x : ℝ≥0∞) * price d := excFn_le_x_mul_price x d
           _ = ((x : ℝ≥0∞) * ν) * (((2 ^ digestBits : ℕ) : ℝ≥0∞) * price d) := by
               rw [mul_assoc, ← mul_assoc ν, mul_comm ν, hS_mul_ν, one_mul]
       refine (poisIID_rest_le_linear (envMu envE)
@@ -3407,7 +3984,7 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
       exact le_mul_of_one_le_left hnn hx1
     · exact h2
   -- Step 5: Combine cells + rest + binTail!
-  have hdecomp := poisIID_cell_decomp (envMu envE) (excFn_indexSymm x) envE.cells hpE.hcells_sum hpE.hcells_disj
+  have hdecomp := poisIID_cell_decomp (envMu envE) hfExc_symm envE.cells hpE.hcells_sum hpE.hcells_disj
   have hterm_nn : ∀ i < envE.cells.length, (0 : ℝ) ≤ (let p := envE.cellP.getD i 0
       let h := (excTab.certs.getD i defChernoff).val
       let a0 := h / (S - excTab.thr)
@@ -3419,7 +3996,7 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
   have hexcCells_nn : (0 : ℝ) ≤ excCells := by
     simp only [excCells, list_sum_range_eq_finset, Rat.cast_sum]
     exact Finset.sum_nonneg fun i hi => hterm_nn i (Finset.mem_range.1 hi)
-  have hcells_sum_le : ∑ c ∈ envE.cells.toFinset, cellProb (envMu envE) c * cellExpect (envMu envE) c (excFn x) ≤
+  have hcells_sum_le : ∑ c ∈ envE.cells.toFinset, cellProb (envMu envE) c * cellExpect (envMu envE) c fExc ≤
       ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * (bLoUb : ℝ) * (excCells : ℝ)) := by
     rw [sum_toFinset_of_nodup envE.cells hpE.hcells_nodup defUCell]
     calc _ ≤ ∑ i ∈ Finset.range envE.cells.length, ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * (bLoUb : ℝ) *
@@ -3438,7 +4015,7 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
     dsimp only [excRest]; split_ifs
     · rw [Rat.cast_mul]; exact mul_nonneg hbUb_nn (by exact_mod_cast hpE.hrestProb_nn)
     · rw [Rat.cast_mul]; exact mul_nonneg (by unfold uLo S; positivity) (by exact_mod_cast hpE.hrestP_nn)
-  have hpois_le : poisIID (envMu envE) (avgK (excFn x)) 0 ≤
+  have hpois_le : poisIID (envMu envE) (avgK fExc) 0 ≤
       ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * ((bLoUb * excCells + excRest : ℚ) : ℝ)) := by
     rw [hdecomp]
     calc _ ≤ ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * (bLoUb : ℝ) * (excCells : ℝ)) +
@@ -3462,8 +4039,8 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
       simp only [binE, Rat.cast_div, Rat.cast_pow, Rat.cast_ofNat]
       exact div_le_div_of_nonneg_right hexp (by positivity)
     exact h1.trans (le_mul_of_one_le_left hbin_nn hx1)
-  calc startVal wbar (excFn x) x
-      ≤ poisIID (envMu envE) (avgK (excFn x)) 0 / (1 - ENNReal.ofReal (envE.tail : ℝ)) +
+  calc startVal wbar fExc x
+      ≤ poisIID (envMu envE) (avgK fExc) 0 / (1 - ENNReal.ofReal (envE.tail : ℝ)) +
           1 * ENNReal.ofReal (Real.exp (31 * ((x : ℝ) * (landing * wbar).toReal)) / 32 ^ (envE.kMax + 1)) := hpois
     _ ≤ ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * ((bLoUb * excCells + excRest : ℚ) : ℝ)) /
           ENNReal.ofReal (1 - (envE.tail : ℝ)) +
@@ -3491,6 +4068,788 @@ theorem excRat_sound [Params] (hHD : totalHeight ≤ digestBits)
         have hxLo_ne : (xLo : ℝ) ≠ 0 := by exact_mod_cast (by omega : xLo ≠ 0)
         simp only [excRat, uLo, Rat.cast_div, Rat.cast_mul, Rat.cast_ofNat, Rat.cast_natCast]
         field_simp [hxLo_ne, hS_pos.ne']
+
+/-- Indicator of `∃ l, 6 ≤ (marksAt l d).card` times `excFn x d`: monotone and bounded by `1`. -/
+noncomputable def excFnGe6 [Params] (x : ℕ) (d : Multiset View) : ℝ≥0∞ :=
+  if ∃ l : Idx, 6 ≤ (marksAt l d).card then excFn x d else 0
+
+theorem excFn_le_cap5_add_ge6' [Params] (x : ℕ) (d : Multiset View) :
+    excFn x d ≤ excFnCap5 x d + excFnGe6 x d := by
+  by_cases hex : ∃ l : Idx, 6 ≤ (marksAt l d).card
+  · unfold excFnGe6; rw [ite_eq_left hex]; exact le_add_self
+  · push Not at hex
+    have hle5 : ∀ l : Idx, (marksAt l d).card ≤ 5 := fun l => Nat.lt_succ_iff.1 (hex l)
+    have heq : excFn x d = excFnCap5 x d := by unfold excFn excFnCap5; rw [priceCap5_eq_price_of_le5 d hle5]
+    rw [heq]; exact le_self_add
+
+theorem excFnGe6_mono [Params] (x : ℕ) : Monotone' (excFnGe6 x) := fun d₁ d₂ hle => by
+  unfold excFnGe6
+  split_ifs with h1 h2
+  · exact excFn_mono x d₁ d₂ hle
+  · obtain ⟨l, hl⟩ := h1
+    have hcard : (marksAt l d₁).card ≤ (marksAt l d₂).card := by
+      unfold marksAt; exact Multiset.card_le_card (Multiset.map_le_map (Multiset.filter_le_filter _ hle))
+    exact absurd ⟨l, hl.trans hcard⟩ h2
+  · exact bot_le
+  · exact le_rfl
+
+theorem excFnGe6_le_one [Params] (x : ℕ) (d : Multiset View) : excFnGe6 x d ≤ 1 := by
+  unfold excFnGe6; split_ifs; exact excFn_le_one x d; exact bot_le
+
+theorem excFnGe6_le_sum [Params] (x : ℕ) (d : Multiset View) :
+    excFnGe6 x d ≤ ∑ l : Idx, if 6 ≤ (marksAt l d).card then excFn x d else 0 := by
+  unfold excFnGe6
+  split_ifs with hex
+  · obtain ⟨l, hl⟩ := hex
+    refine le_trans ?_ (Finset.single_le_sum (fun _ _ => bot_le) (Finset.mem_univ l))
+    rw [ite_eq_left hl]
+  · exact bot_le
+
+/-- Soundness of `checkExactN6`: exact Multinomial bounds on `binW`, `meanRest`, and `price8Ge`. -/
+theorem checkExactN6_sound [Params] (hHD : totalHeight ≤ digestBits) (kMax : ℕ) (n6 : ExactN6Cert)
+    (hok : checkExactN6 digestBits totalHeight subtreeHeight forsTrees forsHeight signatureLimit kMax n6 = true) :
+    let S := signatureLimit + kMax
+    let pM := ENNReal.ofReal (1 / ((2 ^ subtreeHeight : ℕ) : ℝ))
+    let l0 : Idx := ⟨0, Nat.two_pow_pos _⟩
+    let U0 : Finset Idx := Finset.univ.erase l0
+    2 ≤ subtreeHeight ∧ 50 ≤ S ∧
+    (0 : ℚ) ≤ n6.pBin6 ∧ binW pM S 6 ≤ ENNReal.ofReal (n6.pBin6 : ℝ) ∧
+    (0 : ℚ) ≤ n6.pBin7 ∧ binW pM S 7 ≤ ENNReal.ofReal (n6.pBin7 : ℝ) ∧
+    (0 : ℚ) ≤ n6.pBin8Ge ∧
+      (∑ k ∈ (Finset.range (S + 1)).filter (8 ≤ ·), binW pM S k) ≤ ENNReal.ofReal (n6.pBin8Ge : ℝ) ∧
+    (0 : ℚ) ≤ n6.meanRest ∧
+      ((2 ^ digestBits : ℕ) : ℝ≥0∞) *
+        fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (S - 6) 0 ≤
+        ENNReal.ofReal (n6.meanRest : ℝ) ∧
+    (0 : ℚ) ≤ n6.price8Ge ∧
+      ((2 ^ subtreeHeight : ℕ) : ℝ≥0∞) * ((2 ^ digestBits : ℕ) : ℝ≥0∞) *
+        (∑ k ∈ (Finset.range (S + 1)).filter (8 ≤ ·),
+          binW pM S k * (avgN (fun Xs => κE * yM Xs) k 0 +
+            fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (S - k) 0)) ≤
+        ENNReal.ofReal (n6.price8Ge : ℝ) := by
+  intro S pM l0 U0
+  unfold checkExactN6 at hok
+  dsimp only at hok
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hok
+  rcases hok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hb2, hS50⟩, hS32⟩, hp6_0⟩, hp6_le⟩, hp7_0⟩, hp7_le⟩, hr8_lt1⟩, hp8_0⟩, hp8_le⟩, hr44_lt1⟩, hmr_0⟩, hmr_le⟩, hr44M_lt1⟩, hp8g_0⟩, hp8g_le⟩
+  have hM4 : 4 ≤ 2 ^ subtreeHeight := Nat.le_trans (by norm_num : 4 ≤ 2 ^ 2) (Nat.pow_le_pow_right (by norm_num) hb2)
+  have hpow_nn : ∀ (M_n : ℕ) (e : ℕ), 2 ≤ M_n → e < 2 ^ 32 →
+      (0 : ℝ) ≤ (powUpQ 128 (((M_n - 1 : ℕ) : ℚ) / (M_n : ℚ)) e : ℝ) := fun M_n e hM2 he32 =>
+    (pow_nonneg (by positivity) e).trans
+      (powUpQ_ge 128 (x := ((M_n - 1 : ℕ) : ℚ) / (M_n : ℚ)) (y := ((M_n - 1 : ℕ) : ℝ) / (M_n : ℝ))
+        (e := e) (by positivity) (by push_cast; rfl) he32)
+  have hbin_pow : ∀ (M_n : ℕ) (hM2 : 2 ≤ M_n) (R_n j : ℕ) (hjR : j ≤ R_n) (hR32 : R_n < 2 ^ 32),
+      binW (ENNReal.ofReal (1 / (M_n : ℝ))) R_n j ≤
+        ENNReal.ofReal (((chooseFast R_n j : ℚ) * (1 / (M_n : ℚ)) ^ j *
+          powUpQ 128 (((M_n - 1 : ℕ) : ℚ) / (M_n : ℚ)) (R_n - j) : ℚ) : ℝ) := by
+    intro M_n hM2 R_n j hjR hR32
+    unfold binW
+    have hM_pos : (0 : ℝ) < M_n := by exact_mod_cast (by omega : 0 < M_n)
+    have hq_eq : (1 : ℝ≥0∞) - ENNReal.ofReal (1 / (M_n : ℝ)) = ENNReal.ofReal (((M_n - 1 : ℕ) : ℝ) / (M_n : ℝ)) := by
+      rw [← ENNReal.ofReal_one, ← ENNReal.ofReal_sub 1 (by positivity)]
+      congr 1; rw [Nat.cast_sub (by omega : 1 ≤ M_n), Nat.cast_one]; field_simp [hM_pos.ne']
+    rw [hq_eq, ← ENNReal.ofReal_natCast, ← ENNReal.ofReal_pow (by positivity),
+      ← ENNReal.ofReal_pow (by positivity), ← ENNReal.ofReal_mul (Nat.cast_nonneg _),
+      ← ENNReal.ofReal_mul (by positivity)]
+    refine ENNReal.ofReal_le_ofReal ?_
+    rw [chooseFast_eq_choose]
+    have hpow := powUpQ_ge 128 (x := ((M_n - 1 : ℕ) : ℚ) / (M_n : ℚ)) (y := ((M_n - 1 : ℕ) : ℝ) / (M_n : ℝ))
+      (e := R_n - j) (by positivity) (by push_cast; rfl) (by omega)
+    simp only [Rat.cast_mul, Rat.cast_pow, Rat.cast_div, Rat.cast_one, Rat.cast_natCast]
+    exact mul_le_mul_of_nonneg_left hpow (by positivity)
+  have hp6_bd : binW pM S 6 ≤ ENNReal.ofReal (n6.pBin6 : ℝ) :=
+    (hbin_pow (2 ^ subtreeHeight) (by omega) S 6 (by omega) hS32).trans (ENNReal.ofReal_le_ofReal (by exact_mod_cast hp6_le))
+  have hp7_bd : binW pM S 7 ≤ ENNReal.ofReal (n6.pBin7 : ℝ) :=
+    (hbin_pow (2 ^ subtreeHeight) (by omega) S 7 (by omega) hS32).trans (ENNReal.ofReal_le_ofReal (by exact_mod_cast hp7_le))
+  have hpM_lt1 : pM < 1 := by
+    rw [← ENNReal.ofReal_one]
+    refine (ENNReal.ofReal_lt_ofReal_iff zero_lt_one).2 ?_
+    rw [div_lt_one (by positivity)]; exact_mod_cast (by omega : 1 < 2 ^ subtreeHeight)
+  have hpM_toR : pM.toReal = 1 / ((2 ^ subtreeHeight : ℕ) : ℝ) := ENNReal.toReal_ofReal (by positivity)
+  have h1pM_eq : pM.toReal / (1 - pM.toReal) = 1 / (((2 ^ subtreeHeight - 1 : ℕ) : ℝ)) := by
+    rw [hpM_toR]
+    have hMp : (0 : ℝ) < (2 ^ subtreeHeight : ℕ) := by positivity
+    have hM1p : (0 : ℝ) < ((2 ^ subtreeHeight - 1 : ℕ) : ℝ) := by exact_mod_cast (by omega : 0 < 2 ^ subtreeHeight - 1)
+    have hsub : ((2 ^ subtreeHeight - 1 : ℕ) : ℝ) = ((2 ^ subtreeHeight : ℕ) : ℝ) - 1 := by
+      rw [Nat.cast_sub (by omega : 1 ≤ 2 ^ subtreeHeight), Nat.cast_one]
+    rw [hsub]; field_simp [hMp.ne', (show ((2 ^ subtreeHeight : ℕ) : ℝ) - 1 ≠ 0 by linarith)]
+  set r8Q : ℚ := ((S - 8 : ℕ) : ℚ) / (9 * ((2 ^ subtreeHeight - 1 : ℕ) : ℚ))
+  have hp8_bd : (∑ k ∈ (Finset.range (S + 1)).filter (8 ≤ ·), binW pM S k) ≤ ENNReal.ofReal (n6.pBin8Ge : ℝ) := by
+    have hr8_nn : (0 : ℝ) ≤ (r8Q : ℝ) := by unfold r8Q; positivity
+    have hr8_lt1R : (r8Q : ℝ) < 1 := by exact_mod_cast hr8_lt1
+    have hgeom := binW_tail_geom_le pM hpM_lt1 S 8 (by omega) hr8_nn hr8_lt1R fun k hk8 hkS => by
+      rw [h1pM_eq]
+      simp only [r8Q, Rat.cast_div, Rat.cast_mul, Rat.cast_natCast, Rat.cast_ofNat]
+      have hM1p : (0 : ℝ) < ((2 ^ subtreeHeight - 1 : ℕ) : ℝ) := by exact_mod_cast (by omega : 0 < 2 ^ subtreeHeight - 1)
+      have hnum : ((S - k : ℕ) : ℝ) ≤ ((S - 8 : ℕ) : ℝ) := by exact_mod_cast (by omega : S - k ≤ S - 8)
+      have hden : (9 : ℝ) ≤ ((k + 1 : ℕ) : ℝ) := by exact_mod_cast (by omega : 9 ≤ k + 1)
+      rw [div_mul_div_comm, mul_one]
+      exact div_le_div₀ (by positivity) hnum (by positivity) (mul_le_mul_of_nonneg_right hden hM1p.le)
+    refine hgeom.trans ?_
+    have h8_le := hbin_pow (2 ^ subtreeHeight) (by omega) S 8 (by omega) hS32
+    refine (mul_le_mul_left h8_le _).trans ?_
+    have hnn8 : (0 : ℝ) ≤ (((chooseFast S 8 : ℚ) * (1 / ((2 ^ subtreeHeight : ℕ) : ℚ)) ^ 8 *
+        powUpQ 128 (((2 ^ subtreeHeight - 1 : ℕ) : ℚ) / ((2 ^ subtreeHeight : ℕ) : ℚ)) (S - 8) : ℚ) : ℝ) := by
+      have hpow0 := hpow_nn (2 ^ subtreeHeight) (S - 8) (by omega) (by omega)
+      simp only [Rat.cast_mul, Rat.cast_pow, Rat.cast_div, Rat.cast_one, Rat.cast_natCast]
+      exact mul_nonneg (by positivity) hpow0
+    rw [← ENNReal.ofReal_mul hnn8]
+    refine ENNReal.ofReal_le_ofReal ?_
+    have hrew8 : (((chooseFast S 8 : ℚ) * (1 / ((2 ^ subtreeHeight : ℕ) : ℚ)) ^ 8 *
+        powUpQ 128 (((2 ^ subtreeHeight - 1 : ℕ) : ℚ) / ((2 ^ subtreeHeight : ℕ) : ℚ)) (S - 8) : ℚ) : ℝ) * (1 / (1 - (r8Q : ℝ))) =
+        (((chooseFast S 8 : ℚ) * (1 / ((2 ^ subtreeHeight : ℕ) : ℚ)) ^ 8 *
+        powUpQ 128 (((2 ^ subtreeHeight - 1 : ℕ) : ℚ) / ((2 ^ subtreeHeight : ℕ) : ℚ)) (S - 8) / (1 - r8Q) : ℚ) : ℝ) := by
+      simp only [Rat.cast_div, Rat.cast_sub, Rat.cast_one]; ring
+    rw [hrew8]; exact_mod_cast hp8_le
+  -- Now prove `meanRest` bound via `fresh_price_eq_bin`!
+  have hU0_card : U0.card = 2 ^ subtreeHeight - 1 := by
+    simp only [U0, Finset.card_erase_of_mem (Finset.mem_univ l0), Finset.card_univ, Fintype.card_fin]
+  have hU0_ne : U0.Nonempty := Finset.card_pos.1 (by omega)
+  have h2D_mul : ∀ j, ((2 ^ digestBits : ℕ) : ℝ≥0∞) * avgN (fun Xs => κE * yM Xs) j 0 = avgN (varMark 0) j 0 := fun j => by
+    rw [← avgN_const_mul]
+    congr 1; funext Xs
+    unfold varMark κE landing; simp only [↓reduceIte, Fintype.card_fin, ← mul_assoc]
+    congr 1
+    have h2H_pos : ((2 ^ totalHeight : ℕ) : ℝ≥0∞) ≠ 0 := by positivity
+    have h2H_nt : ((2 ^ totalHeight : ℕ) : ℝ≥0∞) ≠ ⊤ := ENNReal.natCast_ne_top _
+    have hmul : ((2 ^ (totalHeight - subtreeHeight) : ℕ) : ℝ≥0∞)⁻¹ * ((2 ^ subtreeHeight : ℕ) : ℝ≥0∞)⁻¹ =
+        ((2 ^ totalHeight : ℕ) : ℝ≥0∞)⁻¹ := by
+      rw [← ENNReal.mul_inv (Or.inl (by positivity)) (Or.inl (ENNReal.natCast_ne_top _))]
+      congr 1; norm_cast; rw [← pow_add, Nat.sub_add_cancel Params.subtreeHeight_le]
+    rw [mul_assoc ((2 ^ digestBits : ℕ) : ℝ≥0∞), hmul,
+      show ((2 ^ digestBits : ℕ) : ℝ≥0∞) = ((2 ^ (digestBits - totalHeight) : ℕ) : ℝ≥0∞) * ((2 ^ totalHeight : ℕ) : ℝ≥0∞) by
+        norm_cast; rw [← pow_add, Nat.sub_add_cancel hHD],
+      mul_assoc, ENNReal.mul_inv_cancel h2H_pos h2H_nt, mul_one]
+  have hbd_y : ∀ j, avgN (varMark 0) j 0 ≤ ((2 ^ (digestBits - totalHeight) : ℕ) : ℝ≥0∞) := fun j => by
+    calc avgN (varMark 0) j 0 ≤ avgN (fun _ => ((2 ^ (digestBits - totalHeight) : ℕ) : ℝ≥0∞)) j 0 :=
+          avgN_mono (fun Xs => by unfold varMark; simp only [↓reduceIte]; exact mul_le_of_le_one_right' (yM_le_one Xs)) j 0
+      _ = _ := avgN_const _ j 0
+  have hmean_bd : ((2 ^ digestBits : ℕ) : ℝ≥0∞) *
+      fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (S - 6) 0 ≤
+      ENNReal.ofReal (n6.meanRest : ℝ) := by
+    rw [fresh_price_eq_bin U0 hU0_ne (S - 6), hU0_card]
+    set R := S - 6
+    set M1 := 2 ^ subtreeHeight - 1
+    set p0 : ℝ≥0∞ := ENNReal.ofReal (1 / (M1 : ℝ))
+    have hM1_ge3 : 3 ≤ M1 := by omega
+    have hrw : ((2 ^ digestBits : ℕ) : ℝ≥0∞) * ((M1 : ℝ≥0∞) * ∑ j ∈ Finset.range (R + 1), binW p0 R j * avgN (fun Xs => κE * yM Xs) j 0) =
+        (M1 : ℝ≥0∞) * ∑ j ∈ Finset.range (R + 1), binW p0 R j * avgN (varMark 0) j 0 := by
+      rw [mul_left_comm, Finset.mul_sum]
+      congr 1; refine Finset.sum_congr rfl fun j _ => ?_
+      rw [mul_left_comm, h2D_mul j]
+    rw [hrw]
+    -- Split `j ∈ range (R + 1)` at `j < 44` vs `44 ≤ j`
+    have hsplit44 : ∑ j ∈ Finset.range (R + 1), binW p0 R j * avgN (varMark 0) j 0 =
+        (∑ j ∈ Finset.range 44, binW p0 R j * avgN (varMark 0) j 0) +
+        (∑ j ∈ (Finset.range (R + 1)).filter (44 ≤ ·), binW p0 R j * avgN (varMark 0) j 0) := by
+      rw [← Finset.sum_filter_add_sum_filter_not (Finset.range (R + 1)) (· < 44)]
+      congr 1
+      · refine Finset.sum_congr ?_ fun _ _ => rfl
+        ext j; simp only [Finset.mem_filter, Finset.mem_range]; omega
+      · refine Finset.sum_congr ?_ fun _ _ => rfl
+        ext j; simp only [Finset.mem_filter, Finset.mem_range, not_lt]
+    rw [hsplit44]
+    have hbin_le1 : ∀ j ≤ R, binW p0 R j ≤ ENNReal.ofReal (((chooseFast R j : ℚ) * (1 / (M1 : ℚ)) ^ j : ℚ) : ℝ) := fun j _ => by
+      unfold binW
+      have hq1 : (1 - p0) ^ (R - j) ≤ 1 := pow_le_one' tsub_le_self _
+      refine (mul_le_of_le_one_right' hq1).trans (le_of_eq ?_)
+      rw [chooseFast_eq_choose, ← ENNReal.ofReal_natCast, ← ENNReal.ofReal_pow (by positivity),
+        ← ENNReal.ofReal_mul (Nat.cast_nonneg _)]
+      congr 1; simp only [Rat.cast_mul, Rat.cast_pow, Rat.cast_div, Rat.cast_one, Rat.cast_natCast]
+    -- Head `j < 44`
+    set sumRestQ : ℚ := ((List.range 44).map fun j =>
+      let w := (chooseFast R j : ℚ) * (1 / (M1 : ℚ)) ^ j * (if j < 8 then powUpQ 128 (((M1 - 1 : ℕ) : ℚ) / (M1 : ℚ)) (R - j) else 1)
+      w * yM1Hi digestBits totalHeight forsTrees forsHeight j).sum
+    have hhead : ∑ j ∈ Finset.range 44, binW p0 R j * avgN (varMark 0) j 0 ≤ ENNReal.ofReal (sumRestQ : ℝ) := by
+      have hw_nn : ∀ j < 44, (0 : ℝ) ≤ (((chooseFast R j : ℚ) * (1 / (M1 : ℚ)) ^ j *
+          (if j < 8 then powUpQ 128 (((M1 - 1 : ℕ) : ℚ) / (M1 : ℚ)) (R - j) else 1) : ℚ) : ℝ) := fun j _ => by
+        simp only [Rat.cast_mul, Rat.cast_pow, Rat.cast_div, Rat.cast_one, Rat.cast_natCast]
+        refine mul_nonneg (by positivity) ?_
+        split_ifs
+        · exact hpow_nn M1 (R - j) (by omega) (by omega)
+        · norm_num
+      simp only [sumRestQ, list_sum_range_eq_finset, Rat.cast_sum]
+      rw [ENNReal.ofReal_sum_of_nonneg (fun j hj => by
+        rw [Rat.cast_mul]
+        exact mul_nonneg (hw_nn j (Finset.mem_range.1 hj)) (by exact_mod_cast varM1Hi_nonneg _ _ _ _ 0 j))]
+      refine Finset.sum_le_sum fun j hj => ?_
+      have hj44 : j < 44 := Finset.mem_range.1 hj
+      have hw_le : binW p0 R j ≤ ENNReal.ofReal (((chooseFast R j : ℚ) * (1 / (M1 : ℚ)) ^ j *
+          (if j < 8 then powUpQ 128 (((M1 - 1 : ℕ) : ℚ) / (M1 : ℚ)) (R - j) else 1) : ℚ) : ℝ) := by
+        split_ifs
+        · exact hbin_pow M1 (by omega) R j (by omega) (by omega)
+        · simpa using hbin_le1 j (by omega)
+      refine (mul_le_mul' hw_le (avgN_varMark_le 0 j (by omega))).trans (le_of_eq ?_)
+      rw [← ENNReal.ofReal_mul (hw_nn j hj44), ← Rat.cast_mul]; congr 2
+    -- Tail `44 ≤ j`
+    set r44Q : ℚ := ((R - 44 : ℕ) : ℚ) / (45 * ((2 ^ subtreeHeight - 2 : ℕ) : ℚ))
+    set tailRestQ : ℚ := (chooseFast R 44 : ℚ) * (1 / (M1 : ℚ)) ^ 44 / (1 - r44Q) * (2 : ℚ) ^ (digestBits - totalHeight)
+    have htail : ∑ j ∈ (Finset.range (R + 1)).filter (44 ≤ ·), binW p0 R j * avgN (varMark 0) j 0 ≤
+        ENNReal.ofReal (tailRestQ : ℝ) := by
+      have hp0_lt1 : p0 < 1 := by
+        rw [← ENNReal.ofReal_one]
+        refine (ENNReal.ofReal_lt_ofReal_iff zero_lt_one).2 ?_
+        rw [div_lt_one (by positivity)]; exact_mod_cast (by omega : 1 < M1)
+      have hp0_toR : p0.toReal = 1 / (M1 : ℝ) := ENNReal.toReal_ofReal (by positivity)
+      have h1p0_eq : p0.toReal / (1 - p0.toReal) = 1 / ((2 ^ subtreeHeight - 2 : ℕ) : ℝ) := by
+        rw [hp0_toR]
+        have hM1p : (0 : ℝ) < M1 := by exact_mod_cast (by omega : 0 < M1)
+        have hM2p : (0 : ℝ) < ((2 ^ subtreeHeight - 2 : ℕ) : ℝ) := by exact_mod_cast (by omega : 0 < 2 ^ subtreeHeight - 2)
+        have hsub : ((2 ^ subtreeHeight - 2 : ℕ) : ℝ) = (M1 : ℝ) - 1 := by
+          have : 2 ^ subtreeHeight - 2 = M1 - 1 := by omega
+          rw [this, Nat.cast_sub (by omega : 1 ≤ M1), Nat.cast_one]
+        rw [hsub]; field_simp [hM1p.ne', (show (M1 : ℝ) - 1 ≠ 0 by linarith)]
+      have hr44_nn : (0 : ℝ) ≤ (r44Q : ℝ) := by unfold r44Q; positivity
+      have hr44_lt1R : (r44Q : ℝ) < 1 := by exact_mod_cast hr44_lt1
+      have hgeom44 := binW_tail_geom_le p0 hp0_lt1 R 44 (by omega) hr44_nn hr44_lt1R fun k hk44 hkR => by
+        rw [h1p0_eq]
+        simp only [r44Q, Rat.cast_div, Rat.cast_mul, Rat.cast_natCast, Rat.cast_ofNat]
+        have hM2p : (0 : ℝ) < ((2 ^ subtreeHeight - 2 : ℕ) : ℝ) := by exact_mod_cast (by omega : 0 < 2 ^ subtreeHeight - 2)
+        have hnum : ((R - k : ℕ) : ℝ) ≤ ((R - 44 : ℕ) : ℝ) := by exact_mod_cast (by omega : R - k ≤ R - 44)
+        have hden : (45 : ℝ) ≤ ((k + 1 : ℕ) : ℝ) := by exact_mod_cast (by omega : 45 ≤ k + 1)
+        rw [div_mul_div_comm, mul_one]
+        exact div_le_div₀ (by positivity) hnum (by positivity) (mul_le_mul_of_nonneg_right hden hM2p.le)
+      calc ∑ j ∈ (Finset.range (R + 1)).filter (44 ≤ ·), binW p0 R j * avgN (varMark 0) j 0
+          ≤ ∑ j ∈ (Finset.range (R + 1)).filter (44 ≤ ·), binW p0 R j * ((2 ^ (digestBits - totalHeight) : ℕ) : ℝ≥0∞) :=
+            Finset.sum_le_sum fun j _ => mul_le_mul_right (hbd_y j) _
+        _ = (∑ j ∈ (Finset.range (R + 1)).filter (44 ≤ ·), binW p0 R j) * ((2 ^ (digestBits - totalHeight) : ℕ) : ℝ≥0∞) :=
+            (Finset.sum_mul ..).symm
+        _ ≤ (binW p0 R 44 * ENNReal.ofReal (1 / (1 - (r44Q : ℝ)))) * ENNReal.ofReal ((2 : ℝ) ^ (digestBits - totalHeight)) := by
+            rw [← two_pow_eq_ofReal]; exact mul_le_mul_left hgeom44 _
+        _ ≤ (ENNReal.ofReal (((chooseFast R 44 : ℚ) * (1 / (M1 : ℚ)) ^ 44 : ℚ) : ℝ) * ENNReal.ofReal (1 / (1 - (r44Q : ℝ)))) *
+              ENNReal.ofReal ((2 : ℝ) ^ (digestBits - totalHeight)) :=
+            mul_le_mul_left (mul_le_mul_left (hbin_le1 44 (by omega)) _) _
+        _ = ENNReal.ofReal (tailRestQ : ℝ) := by
+            rw [← ENNReal.ofReal_mul (by positivity), ← ENNReal.ofReal_mul (by
+              have : 0 < 1 - (r44Q : ℝ) := by linarith
+              positivity)]
+            congr 1; simp only [tailRestQ, Rat.cast_mul, Rat.cast_div, Rat.cast_pow, Rat.cast_sub,
+              Rat.cast_one, Rat.cast_natCast, Rat.cast_ofNat]; ring
+    have hsum_nn : (0 : ℝ) ≤ (sumRestQ : ℝ) := by
+      simp only [sumRestQ, list_sum_range_eq_finset, Rat.cast_sum]
+      refine Finset.sum_nonneg fun j hj => ?_
+      have hj44 : j < 44 := Finset.mem_range.1 hj
+      rw [Rat.cast_mul]; refine mul_nonneg ?_ (by exact_mod_cast varM1Hi_nonneg _ _ _ _ 0 j)
+      simp only [Rat.cast_mul, Rat.cast_pow, Rat.cast_div, Rat.cast_one, Rat.cast_natCast]
+      refine mul_nonneg (by positivity) ?_
+      split_ifs
+      · exact hpow_nn M1 (R - j) (by omega) (by omega)
+      · norm_num
+    have htail_nn : (0 : ℝ) ≤ (tailRestQ : ℝ) := by
+      have hr44_lt1R : (r44Q : ℝ) < 1 := by exact_mod_cast hr44_lt1
+      have : (0 : ℝ) < 1 - (r44Q : ℝ) := by linarith
+      simp only [tailRestQ, Rat.cast_mul, Rat.cast_div, Rat.cast_pow, Rat.cast_sub, Rat.cast_one, Rat.cast_natCast, Rat.cast_ofNat]
+      positivity
+    calc (M1 : ℝ≥0∞) * (∑ j ∈ Finset.range 44, binW p0 R j * avgN (varMark 0) j 0 +
+            ∑ j ∈ (Finset.range (R + 1)).filter (44 ≤ ·), binW p0 R j * avgN (varMark 0) j 0)
+        ≤ ENNReal.ofReal (M1 : ℝ) * (ENNReal.ofReal (sumRestQ : ℝ) + ENNReal.ofReal (tailRestQ : ℝ)) := by
+          rw [ENNReal.ofReal_natCast]; exact mul_le_mul_right (add_le_add hhead htail) _
+      _ = ENNReal.ofReal (((M1 : ℚ) * (sumRestQ + tailRestQ) : ℚ) : ℝ) := by
+          rw [← ENNReal.ofReal_add hsum_nn htail_nn, ← ENNReal.ofReal_mul (Nat.cast_nonneg _)]
+          congr 1; simp only [Rat.cast_mul, Rat.cast_add, Rat.cast_natCast]
+      _ ≤ ENNReal.ofReal (n6.meanRest : ℝ) := ENNReal.ofReal_le_ofReal (by
+          have hcast : ((M1 : ℚ) * (sumRestQ + tailRestQ) : ℚ) ≤ n6.meanRest := hmr_le
+          exact_mod_cast hcast)
+  -- Now prove `price8Ge` bound!
+  have hprice8_bd : ((2 ^ subtreeHeight : ℕ) : ℝ≥0∞) * ((2 ^ digestBits : ℕ) : ℝ≥0∞) *
+      (∑ k ∈ (Finset.range (S + 1)).filter (8 ≤ ·),
+        binW pM S k * (avgN (fun Xs => κE * yM Xs) k 0 +
+          fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (S - k) 0)) ≤
+      ENNReal.ofReal (n6.price8Ge : ℝ) := by
+    have hmono_r : Monotone' (fun d => ∑ l ∈ U0, κE * yM (marksAt l d)) := fun d₁ d₂ hle =>
+      Finset.sum_le_sum fun l _ => mul_le_mul_right (yM_mono (by unfold marksAt; exact Multiset.map_le_map (Multiset.filter_le_filter _ hle))) _
+    have hbinM_le1 : ∀ j ≤ S, binW pM S j ≤ ENNReal.ofReal (((chooseFast S j : ℚ) * (1 / ((2 ^ subtreeHeight : ℕ) : ℚ)) ^ j : ℚ) : ℝ) := fun j _ => by
+      unfold binW
+      have hq1 : (1 - pM) ^ (S - j) ≤ 1 := pow_le_one' tsub_le_self _
+      refine (mul_le_of_le_one_right' hq1).trans (le_of_eq ?_)
+      rw [chooseFast_eq_choose, ← ENNReal.ofReal_natCast, ← ENNReal.ofReal_pow (by positivity),
+        ← ENNReal.ofReal_mul (Nat.cast_nonneg _)]
+      congr 1; simp only [Rat.cast_mul, Rat.cast_pow, Rat.cast_div, Rat.cast_one, Rat.cast_natCast]
+    have hrange' : ∀ (a n : ℕ) (g : ℕ → ℚ), ((List.range' a n).map g).sum = ∑ j ∈ Finset.Ico a (a + n), g j := by
+      intro a n g; induction n generalizing a with
+      | zero => simp
+      | succ n ih =>
+          rw [List.range'_succ, List.map_cons, List.sum_cons, ih (a + 1),
+            show a + (n + 1) = (a + 1) + n by omega,
+            Finset.sum_eq_sum_Ico_succ_bot (by omega : a < a + 1 + n)]
+    set sum8MQ : ℚ := ((List.range' 8 36).map fun j =>
+      (chooseFast S j : ℚ) * (1 / ((2 ^ subtreeHeight : ℕ) : ℚ)) ^ j * yM1Hi digestBits totalHeight forsTrees forsHeight j).sum
+    set r44MQ : ℚ := ((S - 44 : ℕ) : ℚ) / (45 * ((2 ^ subtreeHeight - 1 : ℕ) : ℚ))
+    set tail44MQ : ℚ := (chooseFast S 44 : ℚ) * (1 / ((2 ^ subtreeHeight : ℕ) : ℚ)) ^ 44 / (1 - r44MQ) * (2 : ℚ) ^ (digestBits - totalHeight)
+    have hsplit8 : ∑ k ∈ (Finset.range (S + 1)).filter (8 ≤ ·), binW pM S k * avgN (varMark 0) k 0 =
+        (∑ k ∈ Finset.Ico 8 44, binW pM S k * avgN (varMark 0) k 0) +
+        (∑ k ∈ (Finset.range (S + 1)).filter (44 ≤ ·), binW pM S k * avgN (varMark 0) k 0) := by
+      rw [← Finset.sum_filter_add_sum_filter_not ((Finset.range (S + 1)).filter (8 ≤ ·)) (· < 44)]
+      congr 1
+      · refine Finset.sum_congr ?_ fun _ _ => rfl
+        ext k; simp only [Finset.mem_filter, Finset.mem_range, Finset.mem_Ico]; omega
+      · refine Finset.sum_congr ?_ fun _ _ => rfl
+        ext k; simp only [Finset.mem_filter, Finset.mem_range, not_lt]; omega
+    have hhead8 : ∑ k ∈ Finset.Ico 8 44, binW pM S k * avgN (varMark 0) k 0 ≤ ENNReal.ofReal (sum8MQ : ℝ) := by
+      rw [show sum8MQ = ∑ j ∈ Finset.Ico 8 44, (chooseFast S j : ℚ) * (1 / ((2 ^ subtreeHeight : ℕ) : ℚ)) ^ j *
+          yM1Hi digestBits totalHeight forsTrees forsHeight j from hrange' 8 36 _]
+      rw [Rat.cast_sum, ENNReal.ofReal_sum_of_nonneg (fun j _ => by
+        rw [Rat.cast_mul]; exact mul_nonneg (by positivity) (by exact_mod_cast varM1Hi_nonneg _ _ _ _ 0 j))]
+      refine Finset.sum_le_sum fun j hj => ?_
+      have hj44 : j < 44 := (Finset.mem_Ico.1 hj).2
+      refine (mul_le_mul' (hbinM_le1 j (by omega)) (avgN_varMark_le 0 j (by omega))).trans (le_of_eq ?_)
+      rw [← ENNReal.ofReal_mul (by positivity), ← Rat.cast_mul]; congr 2
+    have htail44 : ∑ k ∈ (Finset.range (S + 1)).filter (44 ≤ ·), binW pM S k * avgN (varMark 0) k 0 ≤
+        ENNReal.ofReal (tail44MQ : ℝ) := by
+      have hr44M_nn : (0 : ℝ) ≤ (r44MQ : ℝ) := by unfold r44MQ; positivity
+      have hr44M_lt1R : (r44MQ : ℝ) < 1 := by exact_mod_cast hr44M_lt1
+      have hgeom44M := binW_tail_geom_le pM hpM_lt1 S 44 (by omega) hr44M_nn hr44M_lt1R fun k hk44 hkS => by
+        rw [h1pM_eq]
+        simp only [r44MQ, Rat.cast_div, Rat.cast_mul, Rat.cast_natCast, Rat.cast_ofNat]
+        have hM1p : (0 : ℝ) < ((2 ^ subtreeHeight - 1 : ℕ) : ℝ) := by exact_mod_cast (by omega : 0 < 2 ^ subtreeHeight - 1)
+        have hnum : ((S - k : ℕ) : ℝ) ≤ ((S - 44 : ℕ) : ℝ) := by exact_mod_cast (by omega : S - k ≤ S - 44)
+        have hden : (45 : ℝ) ≤ ((k + 1 : ℕ) : ℝ) := by exact_mod_cast (by omega : 45 ≤ k + 1)
+        rw [div_mul_div_comm, mul_one]
+        exact div_le_div₀ (by positivity) hnum (by positivity) (mul_le_mul_of_nonneg_right hden hM1p.le)
+      calc ∑ k ∈ (Finset.range (S + 1)).filter (44 ≤ ·), binW pM S k * avgN (varMark 0) k 0
+          ≤ ∑ k ∈ (Finset.range (S + 1)).filter (44 ≤ ·), binW pM S k * ((2 ^ (digestBits - totalHeight) : ℕ) : ℝ≥0∞) :=
+            Finset.sum_le_sum fun k _ => mul_le_mul_right (hbd_y k) _
+        _ = (∑ k ∈ (Finset.range (S + 1)).filter (44 ≤ ·), binW pM S k) * ((2 ^ (digestBits - totalHeight) : ℕ) : ℝ≥0∞) :=
+            (Finset.sum_mul ..).symm
+        _ ≤ (binW pM S 44 * ENNReal.ofReal (1 / (1 - (r44MQ : ℝ)))) * ENNReal.ofReal ((2 : ℝ) ^ (digestBits - totalHeight)) := by
+            rw [← two_pow_eq_ofReal]; exact mul_le_mul_left hgeom44M _
+        _ ≤ (ENNReal.ofReal (((chooseFast S 44 : ℚ) * (1 / ((2 ^ subtreeHeight : ℕ) : ℚ)) ^ 44 : ℚ) : ℝ) *
+              ENNReal.ofReal (1 / (1 - (r44MQ : ℝ)))) * ENNReal.ofReal ((2 : ℝ) ^ (digestBits - totalHeight)) :=
+            mul_le_mul_left (mul_le_mul_left (hbinM_le1 44 (by omega)) _) _
+        _ = ENNReal.ofReal (tail44MQ : ℝ) := by
+            rw [← ENNReal.ofReal_mul (by positivity), ← ENNReal.ofReal_mul (by
+              have : 0 < 1 - (r44MQ : ℝ) := by linarith
+              positivity)]
+            congr 1; simp only [tail44MQ, Rat.cast_mul, Rat.cast_div, Rat.cast_pow, Rat.cast_sub,
+              Rat.cast_one, Rat.cast_natCast, Rat.cast_ofNat]; ring
+    have hsum8M_nn : (0 : ℝ) ≤ (sum8MQ : ℝ) := by
+      rw [show sum8MQ = ∑ j ∈ Finset.Ico 8 44, (chooseFast S j : ℚ) * (1 / ((2 ^ subtreeHeight : ℕ) : ℚ)) ^ j *
+          yM1Hi digestBits totalHeight forsTrees forsHeight j from hrange' 8 36 _]
+      rw [Rat.cast_sum]
+      exact Finset.sum_nonneg fun j _ => by
+        rw [Rat.cast_mul]; exact mul_nonneg (by positivity) (by exact_mod_cast varM1Hi_nonneg _ _ _ _ 0 j)
+    have htail44M_nn : (0 : ℝ) ≤ (tail44MQ : ℝ) := by
+      have hr44M_lt1R : (r44MQ : ℝ) < 1 := by exact_mod_cast hr44M_lt1
+      have : (0 : ℝ) < 1 - (r44MQ : ℝ) := by linarith
+      simp only [tail44MQ, Rat.cast_mul, Rat.cast_div, Rat.cast_pow, Rat.cast_sub, Rat.cast_one, Rat.cast_natCast, Rat.cast_ofNat]
+      positivity
+    have hinner_sum : ((2 ^ digestBits : ℕ) : ℝ≥0∞) *
+        (∑ k ∈ (Finset.range (S + 1)).filter (8 ≤ ·),
+          binW pM S k * (avgN (fun Xs => κE * yM Xs) k 0 +
+            fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (S - k) 0)) ≤
+        ENNReal.ofReal ((sum8MQ + tail44MQ + n6.pBin8Ge * n6.meanRest : ℚ) : ℝ) := by
+      calc ((2 ^ digestBits : ℕ) : ℝ≥0∞) *
+            (∑ k ∈ (Finset.range (S + 1)).filter (8 ≤ ·),
+              binW pM S k * (avgN (fun Xs => κE * yM Xs) k 0 +
+                fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (S - k) 0))
+          ≤ ((2 ^ digestBits : ℕ) : ℝ≥0∞) *
+            (∑ k ∈ (Finset.range (S + 1)).filter (8 ≤ ·),
+              binW pM S k * (avgN (fun Xs => κE * yM Xs) k 0 +
+                fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (S - 6) 0)) := by
+            refine mul_le_mul_right (Finset.sum_le_sum fun k hk => ?_) _
+            have hk8 : 8 ≤ k := (Finset.mem_filter.1 hk).2
+            exact mul_le_mul_right (add_le_add le_rfl (fresh_mono_n U0 hU0_ne (avgMs_mono hmono_r) (by omega : S - k ≤ S - 6) 0)) _
+        _ = (∑ k ∈ (Finset.range (S + 1)).filter (8 ≤ ·), binW pM S k * avgN (varMark 0) k 0) +
+            (∑ k ∈ (Finset.range (S + 1)).filter (8 ≤ ·), binW pM S k) *
+              (((2 ^ digestBits : ℕ) : ℝ≥0∞) * fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (S - 6) 0) := by
+            rw [Finset.mul_sum, Finset.sum_mul, ← Finset.sum_add_distrib]
+            refine Finset.sum_congr rfl fun k _ => ?_
+            calc ((2 ^ digestBits : ℕ) : ℝ≥0∞) * (binW pM S k * (avgN (fun Xs => κE * yM Xs) k 0 +
+                    fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (S - 6) 0))
+                = binW pM S k * (((2 ^ digestBits : ℕ) : ℝ≥0∞) * avgN (fun Xs => κE * yM Xs) k 0) +
+                  binW pM S k * (((2 ^ digestBits : ℕ) : ℝ≥0∞) *
+                    fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (S - 6) 0) := by ring
+              _ = _ := by rw [h2D_mul k]
+        _ ≤ (ENNReal.ofReal (sum8MQ : ℝ) + ENNReal.ofReal (tail44MQ : ℝ)) +
+            ENNReal.ofReal (n6.pBin8Ge : ℝ) * ENNReal.ofReal (n6.meanRest : ℝ) := by
+            rw [hsplit8]; exact add_le_add (add_le_add hhead8 htail44) (mul_le_mul' hp8_bd hmean_bd)
+        _ = ENNReal.ofReal ((sum8MQ + tail44MQ + n6.pBin8Ge * n6.meanRest : ℚ) : ℝ) := by
+            rw [← ENNReal.ofReal_add hsum8M_nn htail44M_nn,
+              ← ENNReal.ofReal_mul (by exact_mod_cast hp8_0),
+              ← ENNReal.ofReal_add (add_nonneg hsum8M_nn htail44M_nn) (mul_nonneg (by exact_mod_cast hp8_0) (by exact_mod_cast hmr_0))]
+            congr 1; simp only [Rat.cast_add, Rat.cast_mul]
+    rw [mul_assoc]
+    calc ((2 ^ subtreeHeight : ℕ) : ℝ≥0∞) *
+          (((2 ^ digestBits : ℕ) : ℝ≥0∞) *
+            ∑ k ∈ (Finset.range (S + 1)).filter (8 ≤ ·),
+              binW pM S k * (avgN (fun Xs => κE * yM Xs) k 0 +
+                fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (S - k) 0))
+        ≤ ENNReal.ofReal (((2 ^ subtreeHeight : ℕ) : ℚ) : ℝ) *
+          ENNReal.ofReal ((sum8MQ + tail44MQ + n6.pBin8Ge * n6.meanRest : ℚ) : ℝ) := by
+          rw [Rat.cast_natCast, ENNReal.ofReal_natCast]; exact mul_le_mul_right hinner_sum _
+      _ = ENNReal.ofReal ((((2 ^ subtreeHeight : ℕ) : ℚ) * (sum8MQ + tail44MQ + n6.pBin8Ge * n6.meanRest) : ℚ) : ℝ) := by
+          rw [← ENNReal.ofReal_mul (by positivity)]
+          congr 1; simp only [Rat.cast_mul]
+      _ ≤ ENNReal.ofReal (n6.price8Ge : ℝ) := ENNReal.ofReal_le_ofReal (by
+          have hcast : (((2 ^ subtreeHeight : ℕ) : ℚ) * (sum8MQ + tail44MQ + n6.pBin8Ge * n6.meanRest) : ℚ) ≤ n6.price8Ge := hp8g_le
+          exact_mod_cast hcast)
+  exact ⟨hb2, hS50, hp6_0, hp6_bd, hp7_0, hp7_bd, hp8_0, hp8_bd, hmr_0, hmean_bd, hp8g_0, hprice8_bd⟩
+
+/-- Soundness of the `excN6` term when `exactN6 = some n6`: bounds `startVal wbar (excFnGe6 x) x`. -/
+theorem excN6_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4 ≤ forsTrees)
+    (kMax : ℕ) {n6 : ExactN6Cert}
+    (hn6 : checkExactN6 digestBits totalHeight subtreeHeight forsTrees forsHeight signatureLimit kMax n6 = true)
+    {xLo xHi x : ℕ} (hxLo : 1 ≤ xLo) (hleLo : xLo ≤ x) (hleHi : x ≤ xHi) (h2x : 2 * xHi < 2 ^ digestBits)
+    {wbar : ℝ≥0∞} (hwbar : wbar ≤ 1)
+    {xlw : ℚ} (hxlw : (x : ℝ) * (landing * wbar).toReal ≤ (xlw : ℝ)) (hxlw16 : xlw < 16)
+    {bStar : ℚ} (hb0 : 0 ≤ bStar) (hbS : bStar < (2 : ℚ) ^ digestBits)
+    (hc0 : 0 ≤ bStar / (1 - bStar / (2 : ℚ) ^ digestBits) - 1)
+    (harg : ((xLo : ℚ) / (2 : ℚ) ^ digestBits) * (bStar / (1 - bStar / (2 : ℚ) ^ digestBits) - 1) < 16)
+    (hchk : bStar / (1 - bStar / (2 : ℚ) ^ digestBits) - 1 ≤ 1 ∨
+      (1 - (xLo : ℚ) / (2 : ℚ) ^ digestBits) *
+      expUp (((xLo : ℚ) / (2 : ℚ) ^ digestBits) * (bStar / (1 - bStar / (2 : ℚ) ^ digestBits) - 1)) 4 64 ≤ 1)
+    (hh6_lt : classLawHinge digestBits totalHeight forsTrees forsHeight 6 bStar + n6.meanRest < (2 : ℚ) ^ digestBits - bStar)
+    (hh7_lt : yM1Hi digestBits totalHeight forsTrees forsHeight 7 + n6.meanRest < (2 : ℚ) ^ digestBits - bStar) :
+    let S : ℚ := (2 : ℚ) ^ digestBits
+    let uLo : ℚ := (xLo : ℚ) / S
+    let bLoUb : ℚ := (1 - uLo) / expLow uLo 16 64
+    let binE : ℚ := expUp (31 * xlw) 12 64 / (32 : ℚ) ^ (kMax + 1)
+    startVal wbar (excFnGe6 x) x ≤
+      (2 * (x : ℝ≥0∞) * ν) * ENNReal.ofReal (excN6Val digestBits totalHeight subtreeHeight forsTrees forsHeight xLo bStar bLoUb uLo binE (some n6) : ℝ) := by
+  intro S uLo bLoUb binE
+  unfold excN6Val
+  dsimp only
+  set h6 := classLawHinge digestBits totalHeight forsTrees forsHeight 6 bStar + n6.meanRest
+  set h7 := yM1Hi digestBits totalHeight forsTrees forsHeight 7 + n6.meanRest
+  set a6 := h6 / (S - bStar)
+  set a7 := h7 / (S - bStar)
+  set f6 :=
+    let lin := (xLo : ℚ) * a6
+    let expB := if (xLo : ℚ) * a6 / (1 - a6) < 16 then 1 - 1 / expUp ((xLo : ℚ) * a6 / (1 - a6)) 12 64 else 1
+    if lin ≤ expB then lin else expB
+  set f7 :=
+    let lin := (xLo : ℚ) * a7
+    let expB := if (xLo : ℚ) * a7 / (1 - a7) < 16 then 1 - 1 / expUp ((xLo : ℚ) * a7 / (1 - a7)) 12 64 else 1
+    if lin ≤ expB then lin else expB
+  set t8 : ℚ :=
+    if bLoUb * (2 ^ subtreeHeight : ℚ) * n6.pBin8Ge ≤ uLo * n6.price8Ge then
+      bLoUb * (2 ^ subtreeHeight : ℚ) * n6.pBin8Ge
+    else uLo * n6.price8Ge
+  set excN6 : ℚ := (bLoUb * (2 ^ subtreeHeight : ℚ) * (n6.pBin6 * f6 + n6.pBin7 * f7) + t8 + binE) / (2 * uLo)
+  have ⟨hb2, hS50, hp6_0, hp6_bd, hp7_0, hp7_bd, hp8_0, hp8_bd, hmr_0, hmean_bd, hp8g_0, hprice8_bd⟩ :=
+    checkExactN6_sound hHD kMax n6 hn6
+  have hxS : (x : ℝ) < spaceReal := by unfold spaceReal; exact_mod_cast (by omega : x < 2 ^ digestBits)
+  have hxLoS : (xLo : ℝ) < spaceReal := lt_of_le_of_lt (by exact_mod_cast hleLo) hxS
+  have hS_pos : (0 : ℝ) < S := by unfold S; positivity
+  have hsp_eq : spaceReal = (S : ℝ) := by unfold spaceReal S; push_cast; rfl
+  have hS_e_pos : ((2 ^ digestBits : ℕ) : ℝ≥0∞) ≠ 0 := by positivity
+  have hS_e_nt : ((2 ^ digestBits : ℕ) : ℝ≥0∞) ≠ ⊤ := ENNReal.natCast_ne_top _
+  have hν_eq : ν = ((2 ^ digestBits : ℕ) : ℝ≥0∞)⁻¹ := by unfold ν; push_cast; rfl
+  have hS_mul_ν : ((2 ^ digestBits : ℕ) : ℝ≥0∞) * ν = 1 := by rw [hν_eq, ENNReal.mul_inv_cancel hS_e_pos hS_e_nt]
+  have hνR : ν = ENNReal.ofReal (1 / (S : ℝ)) := by
+    rw [hν_eq, one_div, ENNReal.ofReal_inv_of_pos hS_pos]
+    congr 1; unfold S; rw [← ENNReal.ofReal_natCast]; congr 1; push_cast; rfl
+  have hBpow := budget_zero_le_pow_bStar hxLo hleLo hxS hb0 hbS hc0 harg hchk
+  have hbStar_lt1 : ENNReal.ofReal (bStar : ℝ) * ν < 1 := by
+    rw [hνR, ← ENNReal.ofReal_mul (by exact_mod_cast hb0), ← ENNReal.ofReal_one]
+    exact (ENNReal.ofReal_lt_ofReal_iff zero_lt_one).2 (by
+      rw [mul_one_div, div_lt_one hS_pos]; unfold S; exact_mod_cast hbS)
+  have h1b_eq : 1 - ENNReal.ofReal (bStar : ℝ) * ν = ENNReal.ofReal ((S : ℝ) - (bStar : ℝ)) * ν := by
+    have h1 : (1 : ℝ≥0∞) = ENNReal.ofReal (S : ℝ) * ν := by
+      have : ENNReal.ofReal (S : ℝ) = ((2 ^ digestBits : ℕ) : ℝ≥0∞) := by
+        unfold S; rw [← ENNReal.ofReal_natCast]; congr 1; push_cast; rfl
+      rw [this, hS_mul_ν]
+    have hν_nt : ν ≠ ⊤ := by rw [hν_eq]; exact ENNReal.inv_ne_top.2 hS_e_pos
+    rw [h1, ← ENNReal.sub_mul (fun _ _ => hν_nt), ← ENNReal.ofReal_sub (S : ℝ) (by exact_mod_cast hb0)]
+  have hSb_pos : (0 : ℝ) < (S : ℝ) - (bStar : ℝ) := by
+    have : (bStar : ℝ) < S := by unfold S; exact_mod_cast hbS
+    linarith
+  -- Step 1: `startVal_le_fresh_add_binTail` + `fresh_ge6_excFn_le`
+  have hstep1 : startVal wbar (excFnGe6 x) x ≤
+      fresh Finset.univ (avgMs (fun d => ∑ l : Idx, if 6 ≤ (marksAt l d).card then excFn x d else 0)) (signatureLimit + kMax) 0 +
+        1 * ENNReal.ofReal (Real.exp (31 * ((x : ℝ) * (landing * wbar).toReal)) / 32 ^ (kMax + 1)) :=
+    (startVal_le_fresh_add_binTail wbar hwbar x kMax (excFnGe6_mono x) (excFnGe6_le_one x)).trans
+      (add_le_add (fresh_mono_fn Finset.univ (fun e => avgMs_mono_fn (excFnGe6_le_sum x) e) _ 0) le_rfl)
+  -- Step 2: Bounds `hh6` and `hh7` for `fresh_ge6_excFn_le`
+  set l0 : Idx := ⟨0, Nat.two_pow_pos _⟩
+  set U0 : Finset Idx := Finset.univ.erase l0
+  have hU0_ne : U0.Nonempty := Finset.card_pos.1 (by
+    simp only [U0, Finset.card_erase_of_mem (Finset.mem_univ l0), Finset.card_univ, Fintype.card_fin]
+    have : 4 ≤ 2 ^ subtreeHeight := Nat.le_trans (by norm_num : 4 ≤ 2 ^ 2) (Nat.pow_le_pow_right (by norm_num) hb2)
+    omega)
+  have hrest_scale : fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (signatureLimit + kMax - 6) 0 ≤
+      ENNReal.ofReal (n6.meanRest : ℝ) * ν := by
+    calc fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (signatureLimit + kMax - 6) 0
+        = (((2 ^ digestBits : ℕ) : ℝ≥0∞) * fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (signatureLimit + kMax - 6) 0) * ν := by
+          rw [mul_comm (((2 ^ digestBits : ℕ) : ℝ≥0∞)), mul_assoc, hS_mul_ν, mul_one]
+      _ ≤ ENNReal.ofReal (n6.meanRest : ℝ) * ν := mul_le_mul_left hmean_bd _
+  have hrest7_scale : fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (signatureLimit + kMax - 7) 0 ≤
+      ENNReal.ofReal (n6.meanRest : ℝ) * ν := by
+    have hmono_r : Monotone' (fun d => ∑ l ∈ U0, κE * yM (marksAt l d)) := fun d₁ d₂ hle =>
+      Finset.sum_le_sum fun l _ => mul_le_mul_right (yM_mono (by unfold marksAt; exact Multiset.map_le_map (Multiset.filter_le_filter _ hle))) _
+    exact (fresh_mono_n U0 hU0_ne (avgMs_mono hmono_r) (by omega : signatureLimit + kMax - 7 ≤ signatureLimit + kMax - 6) 0).trans hrest_scale
+  have h2D_κy : ∀ Xs, ((2 ^ digestBits : ℕ) : ℝ≥0∞) * (κE * yM Xs) = varMark 0 Xs := fun Xs => by
+    unfold varMark κE landing; simp only [↓reduceIte, Fintype.card_fin, ← mul_assoc]
+    congr 1
+    have h2H_pos : ((2 ^ totalHeight : ℕ) : ℝ≥0∞) ≠ 0 := by positivity
+    have h2H_nt : ((2 ^ totalHeight : ℕ) : ℝ≥0∞) ≠ ⊤ := ENNReal.natCast_ne_top _
+    have hmul : ((2 ^ (totalHeight - subtreeHeight) : ℕ) : ℝ≥0∞)⁻¹ * ((2 ^ subtreeHeight : ℕ) : ℝ≥0∞)⁻¹ =
+        ((2 ^ totalHeight : ℕ) : ℝ≥0∞)⁻¹ := by
+      rw [← ENNReal.mul_inv (Or.inl (by positivity)) (Or.inl (ENNReal.natCast_ne_top _))]
+      congr 1; norm_cast; rw [← pow_add, Nat.sub_add_cancel Params.subtreeHeight_le]
+    rw [mul_assoc ((2 ^ digestBits : ℕ) : ℝ≥0∞), hmul,
+      show ((2 ^ digestBits : ℕ) : ℝ≥0∞) = ((2 ^ (digestBits - totalHeight) : ℕ) : ℝ≥0∞) * ((2 ^ totalHeight : ℕ) : ℝ≥0∞) by
+        norm_cast; rw [← pow_add, Nat.sub_add_cancel hHD],
+      mul_assoc, ENNReal.mul_inv_cancel h2H_pos h2H_nt, mul_one]
+  have hh6_ok : avgN (fun Xs => κE * yM Xs - ENNReal.ofReal (bStar : ℝ) * ν) 6 0 +
+      fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (signatureLimit + kMax - 6) 0 ≤
+      ENNReal.ofReal (h6 : ℝ) * ν := by
+    have h6_1 : avgN (fun Xs => κE * yM Xs - ENNReal.ofReal (bStar : ℝ) * ν) 6 0 ≤
+        ENNReal.ofReal (classLawHinge digestBits totalHeight forsTrees forsHeight 6 bStar : ℝ) * ν := by
+      have hν_nt : ν ≠ ⊤ := by rw [hν_eq]; exact ENNReal.inv_ne_top.2 hS_e_pos
+      have hfn : (fun Xs => κE * yM Xs - ENNReal.ofReal (bStar : ℝ) * ν) =
+          fun Xs => ν * (varMark 0 Xs - ENNReal.ofReal (bStar : ℝ)) := funext fun Xs => by
+        rw [ENNReal.mul_sub (fun _ _ => hν_nt), ← h2D_κy Xs, ← mul_assoc, mul_comm ν, hS_mul_ν, one_mul, mul_comm ν]
+      rw [hfn, avgN_const_mul, mul_comm ν]
+      exact mul_le_mul_left (classLawHinge_sound hHD hk4 6 (by norm_num) bStar hb0) _
+    refine (add_le_add h6_1 hrest_scale).trans (le_of_eq ?_)
+    rw [← add_mul, ← ENNReal.ofReal_add (by exact_mod_cast classLawHinge_nonneg _ _ _ _ 6 bStar) (by exact_mod_cast hmr_0)]
+    congr 1; simp only [h6, Rat.cast_add]
+  have hh7_ok : avgN (fun Xs => κE * yM Xs) 7 0 +
+      fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (signatureLimit + kMax - 7) 0 ≤
+      ENNReal.ofReal (h7 : ℝ) * ν := by
+    have h7_1 : avgN (fun Xs => κE * yM Xs) 7 0 ≤
+        ENNReal.ofReal (yM1Hi digestBits totalHeight forsTrees forsHeight 7 : ℝ) * ν := by
+      have hfn : (fun Xs => κE * yM Xs) = fun Xs => ν * varMark 0 Xs := funext fun Xs => by
+        rw [← h2D_κy Xs, ← mul_assoc, mul_comm ν, hS_mul_ν, one_mul]
+      rw [hfn, avgN_const_mul, mul_comm ν]
+      exact mul_le_mul_left (avgN_varMark_le 0 7 (by norm_num)) _
+    refine (add_le_add h7_1 hrest7_scale).trans (le_of_eq ?_)
+    rw [← add_mul, ← ENNReal.ofReal_add (by exact_mod_cast varM1Hi_nonneg _ _ _ _ 0 7) (by exact_mod_cast hmr_0)]
+    congr 1; simp only [h7, Rat.cast_add]
+  have hh6_le1b : ENNReal.ofReal (h6 : ℝ) * ν ≤ 1 - ENNReal.ofReal (bStar : ℝ) * ν := by
+    rw [h1b_eq]
+    have h6le : (h6 : ℝ) ≤ (S : ℝ) - (bStar : ℝ) := by
+      have hq : h6 ≤ S - bStar := hh6_lt.le
+      have hr : (h6 : ℝ) ≤ ((S - bStar : ℚ) : ℝ) := by exact_mod_cast hq
+      simpa [Rat.cast_sub] using hr
+    exact mul_le_mul_left (ENNReal.ofReal_le_ofReal h6le) _
+  have hh7_le1b : ENNReal.ofReal (h7 : ℝ) * ν ≤ 1 - ENNReal.ofReal (bStar : ℝ) * ν := by
+    rw [h1b_eq]
+    have h7le : (h7 : ℝ) ≤ (S : ℝ) - (bStar : ℝ) := by
+      have hq : h7 ≤ S - bStar := hh7_lt.le
+      have hr : (h7 : ℝ) ≤ ((S - bStar : ℚ) : ℝ) := by exact_mod_cast hq
+      simpa [Rat.cast_sub] using hr
+    exact mul_le_mul_left (ENNReal.ofReal_le_ofReal h7le) _
+  have hge6 := fresh_ge6_excFn_le (by omega) hxS hbStar_lt1 hBpow (signatureLimit + kMax) (by omega)
+    hh6_ok hh7_ok hh6_le1b hh7_le1b
+  -- Helper: `1 - (1 - (h * ν) / (1 - bStar * ν))^x ≤ ofReal ((x / xLo) * f)`
+  have hdiv_eq : ∀ hQ : ℚ, 0 ≤ hQ →
+      (ENNReal.ofReal (hQ : ℝ) * ν) / (1 - ENNReal.ofReal (bStar : ℝ) * ν) = ENNReal.ofReal ((hQ / (S - bStar) : ℚ) : ℝ) := fun hQ hhQ => by
+    have hν_pos : ν ≠ 0 := by rw [hν_eq]; exact ENNReal.inv_ne_zero.2 hS_e_nt
+    have hν_nt : ν ≠ ⊤ := by rw [hν_eq]; exact ENNReal.inv_ne_top.2 hS_e_pos
+    rw [h1b_eq, ENNReal.mul_div_mul_right _ _ hν_pos hν_nt, ← ENNReal.ofReal_div_of_pos hSb_pos]
+    congr 1; simp only [Rat.cast_div, Rat.cast_sub]
+  have hpow_bd : ∀ (aQ : ℚ), 0 ≤ aQ → aQ < 1 →
+      1 - (1 - ENNReal.ofReal (aQ : ℝ)) ^ x ≤
+        ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) *
+          ((let lin := (xLo : ℚ) * aQ
+            let expB := if (xLo : ℚ) * aQ / (1 - aQ) < 16 then 1 - 1 / expUp ((xLo : ℚ) * aQ / (1 - aQ)) 12 64 else 1
+            if lin ≤ expB then lin else expB : ℚ) : ℝ)) := by
+    intro aQ ha0 ha1
+    have ha0R : (0 : ℝ) ≤ aQ := by exact_mod_cast ha0
+    have ha1R : (aQ : ℝ) < 1 := by exact_mod_cast ha1
+    rw [← ENNReal.ofReal_one, ← ENNReal.ofReal_sub 1 ha0R, ← ENNReal.ofReal_pow (by linarith),
+      ← ENNReal.ofReal_sub 1 (pow_nonneg (by linarith) x)]
+    refine ENNReal.ofReal_le_ofReal ?_
+    have hxLo_pos : (0 : ℝ) < xLo := by exact_mod_cast (by omega : 0 < xLo)
+    have hx_pos : (0 : ℝ) < x := by exact_mod_cast (by omega : 0 < x)
+    have hanti := one_sub_pow_div_anti ha0R ha1R.le hxLo hleLo
+    have h1 : 1 - (1 - (aQ : ℝ)) ^ x ≤ ((x : ℝ) / (xLo : ℝ)) * (1 - (1 - (aQ : ℝ)) ^ xLo) := by
+      rw [div_mul_eq_mul_div, le_div_iff₀ hxLo_pos]
+      have := (div_le_div_iff₀ hx_pos hxLo_pos).1 hanti; linarith
+    refine h1.trans (mul_le_mul_of_nonneg_left ?_ (by positivity))
+    have hber_le : 1 - (1 - (aQ : ℝ)) ^ xLo ≤ (((xLo : ℚ) * aQ : ℚ) : ℝ) := by
+      have hber := one_sub_pow_le_mul (ENNReal.ofReal (aQ : ℝ)) xLo
+      have hL : 1 - (1 - ENNReal.ofReal (aQ : ℝ)) ^ xLo = ENNReal.ofReal (1 - (1 - (aQ : ℝ)) ^ xLo) := by
+        rw [← ENNReal.ofReal_one, ← ENNReal.ofReal_sub 1 ha0R, ← ENNReal.ofReal_pow (by linarith),
+          ← ENNReal.ofReal_sub 1 (pow_nonneg (by linarith) xLo)]
+      have hR : (xLo : ℝ≥0∞) * ENNReal.ofReal (aQ : ℝ) = ENNReal.ofReal (((xLo : ℚ) * aQ : ℚ) : ℝ) := by
+        rw [← ENNReal.ofReal_natCast, ← ENNReal.ofReal_mul (Nat.cast_nonneg _)]; congr 1
+        simp only [Rat.cast_mul, Rat.cast_natCast]
+      rw [hL, hR] at hber
+      exact (ENNReal.ofReal_le_ofReal_iff (by simp only [Rat.cast_mul, Rat.cast_natCast]; positivity)).1 hber
+    have hexp_le : (xLo : ℚ) * aQ / (1 - aQ) < 16 →
+        1 - (1 - (aQ : ℝ)) ^ xLo ≤ ((1 - 1 / expUp ((xLo : ℚ) * aQ / (1 - aQ)) 12 64 : ℚ) : ℝ) := fun hlt16 => by
+      have harg_nn : (0 : ℚ) ≤ (xLo : ℚ) * aQ / (1 - aQ) :=
+        div_nonneg (mul_nonneg (Nat.cast_nonneg _) ha0) (by linarith)
+      have heUp : Real.exp (((xLo : ℝ) * (aQ : ℝ)) / (1 - (aQ : ℝ))) ≤
+          (expUp ((xLo : ℚ) * aQ / (1 - aQ)) 12 64 : ℝ) := by
+        have h := exp_le_expUp ((xLo : ℚ) * aQ / (1 - aQ)) 12 64 harg_nn (by linarith)
+        simpa [Rat.cast_div, Rat.cast_mul, Rat.cast_sub, Rat.cast_one, Rat.cast_natCast] using h
+      have hpow' : 1 / (expUp ((xLo : ℚ) * aQ / (1 - aQ)) 12 64 : ℝ) ≤ (1 - (aQ : ℝ)) ^ xLo := by
+        calc 1 / (expUp ((xLo : ℚ) * aQ / (1 - aQ)) 12 64 : ℝ)
+            ≤ 1 / Real.exp (((xLo : ℝ) * (aQ : ℝ)) / (1 - (aQ : ℝ))) := one_div_le_one_div_of_le (Real.exp_pos _) heUp
+          _ = Real.exp (-(((xLo : ℝ) * (aQ : ℝ)) / (1 - (aQ : ℝ)))) := by rw [Real.exp_neg, one_div]
+          _ = (Real.exp (-(aQ : ℝ) / (1 - (aQ : ℝ)))) ^ xLo := by rw [← Real.exp_nat_mul]; congr 1; ring
+          _ ≤ (1 - (aQ : ℝ)) ^ xLo := pow_le_pow_left₀ (Real.exp_pos _).le (exp_neg_div_le_one_sub ha0R ha1R) xLo
+      simp only [Rat.cast_sub, Rat.cast_div, Rat.cast_one]; linarith
+    have hone_le : 1 - (1 - (aQ : ℝ)) ^ xLo ≤ ((1 : ℚ) : ℝ) := by
+      simp only [Rat.cast_one]; linarith [pow_nonneg (by linarith : 0 ≤ 1 - (aQ : ℝ)) xLo]
+    dsimp only
+    by_cases h16 : (xLo : ℚ) * aQ / (1 - aQ) < 16
+    · simp only [h16, ↓reduceIte]
+      split_ifs
+      · exact hber_le
+      · exact hexp_le h16
+    · simp only [h16, ↓reduceIte]
+      split_ifs
+      · exact hber_le
+      · exact hone_le
+  -- Upper bound on `budget 0 x`
+  have hbUb : budget 0 x ≤ ENNReal.ofReal (bLoUb : ℝ) := by
+    refine (budget_zero_anti hleLo hxS).trans ((budget_zero_le_exp xLo hxLoS).trans (ENNReal.ofReal_le_ofReal ?_))
+    have huLo_nn : (0 : ℚ) ≤ uLo := by unfold uLo S; positivity
+    have he1 : (1 : ℝ) ≤ (expLow uLo 16 64 : ℝ) := by exact_mod_cast one_le_expLow uLo 16 64 huLo_nn
+    have he2 : (expLow uLo 16 64 : ℝ) ≤ Real.exp (uLo : ℝ) := expLow_le uLo 16 64 huLo_nn
+    have huR : (xLo : ℝ) / spaceReal = (uLo : ℝ) := by simp only [uLo, hsp_eq, Rat.cast_div, Rat.cast_natCast]
+    have h1u_nn : 0 ≤ 1 - (uLo : ℝ) := by rw [← huR, sub_nonneg, div_le_one spaceReal_pos]; linarith
+    rw [huR, Real.exp_neg, ← div_eq_mul_inv]
+    simp only [bLoUb, Rat.cast_div, Rat.cast_sub, Rat.cast_one]
+    exact div_le_div_of_nonneg_left h1u_nn (by linarith) he2
+  have hbUb_nn : (0 : ℝ) ≤ bLoUb := by
+    have huLo_nn : (0 : ℚ) ≤ uLo := by unfold uLo S; positivity
+    have he1 : (1 : ℝ) ≤ (expLow uLo 16 64 : ℝ) := by exact_mod_cast one_le_expLow uLo 16 64 huLo_nn
+    have h1u_nn : (0 : ℝ) ≤ 1 - (uLo : ℝ) := by
+      have : (xLo : ℝ) < (S : ℝ) := by rw [← hsp_eq]; exact hxLoS
+      simp only [uLo, Rat.cast_div, Rat.cast_natCast]; rw [sub_nonneg, div_le_one hS_pos]; linarith
+    simp only [bLoUb, Rat.cast_div, Rat.cast_sub, Rat.cast_one]; exact div_nonneg h1u_nn (by linarith)
+  have hh6_nn : (0 : ℚ) ≤ h6 := add_nonneg (classLawHinge_nonneg _ _ _ _ 6 bStar) hmr_0
+  have hh7_nn : (0 : ℚ) ≤ h7 := add_nonneg (varM1Hi_nonneg _ _ _ _ 0 7) hmr_0
+  have ha6_nn : (0 : ℚ) ≤ a6 := div_nonneg hh6_nn (sub_nonneg.2 hbS.le)
+  have ha6_lt1 : a6 < 1 := (div_lt_one (sub_pos.2 hbS)).2 hh6_lt
+  have ha7_nn : (0 : ℚ) ≤ a7 := div_nonneg hh7_nn (sub_nonneg.2 hbS.le)
+  have ha7_lt1 : a7 < 1 := (div_lt_one (sub_pos.2 hbS)).2 hh7_lt
+  have hf6_nn : (0 : ℝ) ≤ f6 := by
+    have h := excCells_term_nonneg (p := 1) xLo (by norm_num) ha6_nn ha6_lt1
+    simpa [f6] using h
+  have hf7_nn : (0 : ℝ) ≤ f7 := by
+    have h := excCells_term_nonneg (p := 1) xLo (by norm_num) ha7_nn ha7_lt1
+    simpa [f7] using h
+  have hx1 : (1 : ℝ) ≤ (x : ℝ) / (xLo : ℝ) :=
+    (one_le_div (by exact_mod_cast (by omega : 0 < xLo))).2 (by exact_mod_cast hleLo)
+  have ht8_nn : (0 : ℝ) ≤ t8 := by
+    dsimp only [t8]
+    split_ifs
+    · simp only [Rat.cast_mul, Rat.cast_pow, Rat.cast_ofNat]
+      exact mul_nonneg (mul_nonneg hbUb_nn (by positivity)) (by exact_mod_cast hp8_0)
+    · simp only [uLo, Rat.cast_mul, Rat.cast_div, Rat.cast_natCast]
+      exact mul_nonneg (div_nonneg (Nat.cast_nonneg _) hS_pos.le) (by exact_mod_cast hp8g_0)
+  have hge6_le : fresh Finset.univ (avgMs (fun d => ∑ l : Idx, if 6 ≤ (marksAt l d).card then excFn x d else 0)) (signatureLimit + kMax) 0 ≤
+      ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * ((bLoUb * (2 ^ subtreeHeight : ℚ) * (n6.pBin6 * f6 + n6.pBin7 * f7) + t8 : ℚ) : ℝ)) := by
+    refine hge6.trans ?_
+    rw [hdiv_eq h6 hh6_nn, hdiv_eq h7 hh7_nn, mul_add]
+    have ht6 : binW (ENNReal.ofReal (1 / ((2 ^ subtreeHeight : ℕ) : ℝ))) (signatureLimit + kMax) 6 * (1 - (1 - ENNReal.ofReal (a6 : ℝ)) ^ x) ≤
+        ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * ((n6.pBin6 * f6 : ℚ) : ℝ)) := by
+      refine (mul_le_mul' hp6_bd (hpow_bd a6 ha6_nn ha6_lt1)).trans (le_of_eq ?_)
+      rw [← ENNReal.ofReal_mul (by exact_mod_cast hp6_0)]
+      congr 1; rw [Rat.cast_mul]; ring
+    have ht7 : binW (ENNReal.ofReal (1 / ((2 ^ subtreeHeight : ℕ) : ℝ))) (signatureLimit + kMax) 7 * (1 - (1 - ENNReal.ofReal (a7 : ℝ)) ^ x) ≤
+        ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * ((n6.pBin7 * f7 : ℚ) : ℝ)) := by
+      refine (mul_le_mul' hp7_bd (hpow_bd a7 ha7_nn ha7_lt1)).trans (le_of_eq ?_)
+      rw [← ENNReal.ofReal_mul (by exact_mod_cast hp7_0)]
+      congr 1; rw [Rat.cast_mul]; ring
+    have h67_le : (2 ^ subtreeHeight : ℝ≥0∞) *
+        (budget 0 x * (binW (ENNReal.ofReal (1 / ((2 ^ subtreeHeight : ℕ) : ℝ))) (signatureLimit + kMax) 6 * (1 - (1 - ENNReal.ofReal (a6 : ℝ)) ^ x) +
+          binW (ENNReal.ofReal (1 / ((2 ^ subtreeHeight : ℕ) : ℝ))) (signatureLimit + kMax) 7 * (1 - (1 - ENNReal.ofReal (a7 : ℝ)) ^ x))) ≤
+        ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * ((bLoUb * (2 ^ subtreeHeight : ℚ) * (n6.pBin6 * f6 + n6.pBin7 * f7) : ℚ) : ℝ)) := by
+      have h6nn : (0 : ℝ) ≤ ((x : ℝ) / (xLo : ℝ)) * ((n6.pBin6 * f6 : ℚ) : ℝ) := by
+        rw [Rat.cast_mul]; exact mul_nonneg (by positivity) (mul_nonneg (by exact_mod_cast hp6_0) hf6_nn)
+      have h7nn : (0 : ℝ) ≤ ((x : ℝ) / (xLo : ℝ)) * ((n6.pBin7 * f7 : ℚ) : ℝ) := by
+        rw [Rat.cast_mul]; exact mul_nonneg (by positivity) (mul_nonneg (by exact_mod_cast hp7_0) hf7_nn)
+      have hsum2 : binW (ENNReal.ofReal (1 / ((2 ^ subtreeHeight : ℕ) : ℝ))) (signatureLimit + kMax) 6 *
+              (1 - (1 - ENNReal.ofReal (a6 : ℝ)) ^ x) +
+            binW (ENNReal.ofReal (1 / ((2 ^ subtreeHeight : ℕ) : ℝ))) (signatureLimit + kMax) 7 *
+              (1 - (1 - ENNReal.ofReal (a7 : ℝ)) ^ x) ≤
+          ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * ((n6.pBin6 * f6 + n6.pBin7 * f7 : ℚ) : ℝ)) := by
+        refine (add_le_add ht6 ht7).trans (le_of_eq ?_)
+        rw [← ENNReal.ofReal_add h6nn h7nn]
+        congr 1; simp only [Rat.cast_add, Rat.cast_mul]; ring
+      refine (mul_le_mul_right (mul_le_mul' hbUb hsum2) _).trans (le_of_eq ?_)
+      rw [two_pow_ennreal_eq_ofReal, ← ENNReal.ofReal_mul hbUb_nn, ← ENNReal.ofReal_mul (by positivity)]
+      congr 1; simp only [Rat.cast_mul, Rat.cast_pow, Rat.cast_ofNat]; ring
+    have ht8_le : (2 ^ subtreeHeight : ℝ≥0∞) *
+        min (budget 0 x * ∑ k ∈ (Finset.range (signatureLimit + kMax + 1)).filter (8 ≤ ·),
+              binW (ENNReal.ofReal (1 / ((2 ^ subtreeHeight : ℕ) : ℝ))) (signatureLimit + kMax) k)
+            ((x : ℝ≥0∞) * ∑ k ∈ (Finset.range (signatureLimit + kMax + 1)).filter (8 ≤ ·),
+              binW (ENNReal.ofReal (1 / ((2 ^ subtreeHeight : ℕ) : ℝ))) (signatureLimit + kMax) k *
+                (avgN (fun Xs => κE * yM Xs) k 0 +
+                  fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (signatureLimit + kMax - k) 0)) ≤
+        ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * (t8 : ℝ)) := by
+      dsimp only [t8]
+      split_ifs
+      · refine (mul_le_mul_right (min_le_left _ _) _).trans ?_
+        refine (mul_le_mul_right (mul_le_mul' hbUb hp8_bd) _).trans ?_
+        rw [two_pow_ennreal_eq_ofReal, ← ENNReal.ofReal_mul hbUb_nn, ← ENNReal.ofReal_mul (by positivity)]
+        refine ENNReal.ofReal_le_ofReal ?_
+        have hnn : (0 : ℝ) ≤ ((bLoUb * (2 ^ subtreeHeight : ℚ) * n6.pBin8Ge : ℚ) : ℝ) := by
+          simp only [Rat.cast_mul, Rat.cast_pow, Rat.cast_ofNat]
+          exact mul_nonneg (mul_nonneg hbUb_nn (by positivity)) (by exact_mod_cast hp8_0)
+        calc (2 : ℝ) ^ subtreeHeight * ((bLoUb : ℝ) * (n6.pBin8Ge : ℝ))
+            = ((bLoUb * (2 ^ subtreeHeight : ℚ) * n6.pBin8Ge : ℚ) : ℝ) := by
+              simp only [Rat.cast_mul, Rat.cast_pow, Rat.cast_ofNat]; ring
+          _ ≤ ((x : ℝ) / (xLo : ℝ)) * ((bLoUb * (2 ^ subtreeHeight : ℚ) * n6.pBin8Ge : ℚ) : ℝ) :=
+              le_mul_of_one_le_left hnn hx1
+      · refine (mul_le_mul_right (min_le_right _ _) _).trans ?_
+        have h2b_eq : (2 ^ subtreeHeight : ℝ≥0∞) = ((2 ^ subtreeHeight : ℕ) : ℝ≥0∞) := by push_cast; rfl
+        have hrew : (2 ^ subtreeHeight : ℝ≥0∞) *
+            ((x : ℝ≥0∞) * ∑ k ∈ (Finset.range (signatureLimit + kMax + 1)).filter (8 ≤ ·),
+              binW (ENNReal.ofReal (1 / ((2 ^ subtreeHeight : ℕ) : ℝ))) (signatureLimit + kMax) k *
+                (avgN (fun Xs => κE * yM Xs) k 0 +
+                  fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (signatureLimit + kMax - k) 0)) =
+            ((x : ℝ≥0∞) * ν) *
+              (((2 ^ subtreeHeight : ℕ) : ℝ≥0∞) * ((2 ^ digestBits : ℕ) : ℝ≥0∞) *
+                ∑ k ∈ (Finset.range (signatureLimit + kMax + 1)).filter (8 ≤ ·),
+                  binW (ENNReal.ofReal (1 / ((2 ^ subtreeHeight : ℕ) : ℝ))) (signatureLimit + kMax) k *
+                    (avgN (fun Xs => κE * yM Xs) k 0 +
+                      fresh U0 (avgMs (fun d => ∑ l ∈ U0, κE * yM (marksAt l d))) (signatureLimit + kMax - k) 0)) := by
+          rw [h2b_eq]
+          have h1 : (x : ℝ≥0∞) * ν * (((2 ^ subtreeHeight : ℕ) : ℝ≥0∞) * ((2 ^ digestBits : ℕ) : ℝ≥0∞)) =
+              ((2 ^ subtreeHeight : ℕ) : ℝ≥0∞) * (x : ℝ≥0∞) := by
+            calc (x : ℝ≥0∞) * ν * (((2 ^ subtreeHeight : ℕ) : ℝ≥0∞) * ((2 ^ digestBits : ℕ) : ℝ≥0∞))
+                = ((2 ^ subtreeHeight : ℕ) : ℝ≥0∞) * (x : ℝ≥0∞) * (((2 ^ digestBits : ℕ) : ℝ≥0∞) * ν) := by ring
+              _ = ((2 ^ subtreeHeight : ℕ) : ℝ≥0∞) * (x : ℝ≥0∞) := by rw [hS_mul_ν, mul_one]
+          rw [← mul_assoc, ← h1, mul_assoc]
+        rw [hrew]
+        refine (mul_le_mul_right hprice8_bd _).trans (le_of_eq ?_)
+        rw [hνR, ← ENNReal.ofReal_natCast x, ← ENNReal.ofReal_mul (Nat.cast_nonneg _),
+          ← ENNReal.ofReal_mul (by positivity)]
+        congr 1
+        have hxLo_ne : (xLo : ℝ) ≠ 0 := by exact_mod_cast (by omega : xLo ≠ 0)
+        simp only [uLo, Rat.cast_mul, Rat.cast_div, Rat.cast_natCast]
+        field_simp [hxLo_ne, hS_pos.ne']
+    have h67_nn : (0 : ℝ) ≤ ((x : ℝ) / (xLo : ℝ)) * ((bLoUb * (2 ^ subtreeHeight : ℚ) * (n6.pBin6 * f6 + n6.pBin7 * f7) : ℚ) : ℝ) := by
+      simp only [Rat.cast_mul, Rat.cast_add, Rat.cast_pow, Rat.cast_ofNat]
+      exact mul_nonneg (by positivity) (mul_nonneg (mul_nonneg hbUb_nn (by positivity))
+        (add_nonneg (mul_nonneg (by exact_mod_cast hp6_0) hf6_nn) (mul_nonneg (by exact_mod_cast hp7_0) hf7_nn)))
+    refine (add_le_add h67_le ht8_le).trans (le_of_eq ?_)
+    rw [← ENNReal.ofReal_add h67_nn (mul_nonneg (by positivity) ht8_nn)]
+    congr 1; simp only [Rat.cast_add]; ring
+  have hxlw_nn : (0 : ℚ) ≤ xlw := by
+    have : (0 : ℝ) ≤ (x : ℝ) * (landing * wbar).toReal := mul_nonneg (Nat.cast_nonneg _) ENNReal.toReal_nonneg
+    exact Rat.cast_nonneg.1 (this.trans hxlw)
+  have hbin_nn : (0 : ℝ) ≤ binE := by
+    simp only [binE, Rat.cast_div, Rat.cast_pow, Rat.cast_ofNat]
+    exact div_nonneg ((Real.exp_pos _).le.trans (binExp_le le_rfl hxlw_nn hxlw16)) (by positivity)
+  have hbin_le : 1 * ENNReal.ofReal (Real.exp (31 * ((x : ℝ) * (landing * wbar).toReal)) / 32 ^ (kMax + 1)) ≤
+      ENNReal.ofReal (((x : ℝ) / (xLo : ℝ)) * (binE : ℝ)) := by
+    rw [one_mul]; refine ENNReal.ofReal_le_ofReal ?_
+    have h1 : Real.exp (31 * ((x : ℝ) * (landing * wbar).toReal)) / (32 : ℝ) ^ (kMax + 1) ≤ (binE : ℝ) := by
+      simp only [binE, Rat.cast_div, Rat.cast_pow, Rat.cast_ofNat]
+      exact div_le_div_of_nonneg_right (binExp_le hxlw hxlw_nn hxlw16) (by positivity)
+    exact h1.trans (le_mul_of_one_le_left hbin_nn hx1)
+  refine hstep1.trans ((add_le_add hge6_le hbin_le).trans (le_of_eq ?_))
+  have h1nn : (0 : ℝ) ≤ ((x : ℝ) / (xLo : ℝ)) * ((bLoUb * (2 ^ subtreeHeight : ℚ) * (n6.pBin6 * f6 + n6.pBin7 * f7) + t8 : ℚ) : ℝ) := by
+    simp only [Rat.cast_add, Rat.cast_mul, Rat.cast_pow, Rat.cast_ofNat]
+    exact mul_nonneg (by positivity) (add_nonneg (mul_nonneg (mul_nonneg hbUb_nn (by positivity))
+      (add_nonneg (mul_nonneg (by exact_mod_cast hp6_0) hf6_nn) (mul_nonneg (by exact_mod_cast hp7_0) hf7_nn))) ht8_nn)
+  rw [← ENNReal.ofReal_add h1nn (mul_nonneg (by positivity) hbin_nn),
+    hνR, show (2 : ℝ≥0∞) = ENNReal.ofReal 2 by norm_num, ← ENNReal.ofReal_natCast x,
+    ← ENNReal.ofReal_mul (by norm_num), ← ENNReal.ofReal_mul (by positivity), ← ENNReal.ofReal_mul (by positivity)]
+  congr 1
+  have hxLo_ne : (xLo : ℝ) ≠ 0 := by exact_mod_cast (by omega : xLo ≠ 0)
+  simp only [excN6, uLo, Rat.cast_div, Rat.cast_add, Rat.cast_mul, Rat.cast_ofNat, Rat.cast_natCast]
+  field_simp [hxLo_ne, hS_pos.ne']
 
 /-- Bound on `2^D * startVal wbar (price - thr*ν) x` (or `priceNear - thr*ν`) from a `HingeTableCert`. -/
 theorem hingeTab_startVal_le [Params] (hHD : totalHeight ≤ digestBits)
@@ -3759,8 +5118,8 @@ theorem checkCovCerts_sound [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4
   have hmem : envE.cells.getD i defUCell ∈ envE.cells := by
     rw [List.getD_eq_getElem _ _ hi]; exact List.getElem_mem hi
   have hc_sum := hpE.hcells_sum _ hmem
-  have hch := checkChernoff_sound hHD hk4 hb32 0 hpE hc_sum _ false _ hi_ok.2
-  simp only [Bool.false_eq_true, ↓reduceIte] at hch
+  have hch := checkChernoff_sound hHD hk4 hb32 0 false hpE hc_sum _ false _ hi_ok.2
+  simp only [Bool.false_eq_true, ↓reduceIte, varMarkCap_false] at hch
   exact ⟨hi_ok.1, hch.1, hch.2⟩
 
 theorem covA_le_ofReal [Params] {x xHi : ℕ} (hxHi : x ≤ xHi) (hLmax_le : H0.LmaxOf x ≤ H0.LmaxOf xHi)
@@ -3856,7 +5215,7 @@ theorem covCerts_startVal_le [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 
       let c := envE.cells.getD i defUCell
       let cc := covCerts.getD i ⟨0, defChernoff⟩
       let m := cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE c
-      let lin := (covAQ / 2 + uHi * (c1Q + cc.thr) / 3) * (uHi * m) + cc.cert.val
+      let lin := (covAQ / 2 + uHi * (c1Q + cc.thr) / 6) * (uHi * m) + cc.cert.val
       p * (if lin ≤ 1 then lin else 1)).sum
     let covRat : ℚ := ((covCells + envE.restProb) / (1 - envE.tail) + binE) / 2
     (x : ℝ≥0∞) * (ν * startVal (H0.wbarOf x) (covFnW x (H0.LmaxOf x)) x) ≤
@@ -3870,12 +5229,12 @@ theorem covCerts_startVal_le [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 
   have hf_cap : ∀ d, f d ≤ 1 := fun d => (FCovW_monoP x (H0.LmaxOf x) x le_rfl).le_one [] d
   have hf_symm : IndexSymm f := by
     have hrew : f = fun d => (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range x,
-        min 1 (covA x (H0.LmaxOf x) + (k : ℝ≥0∞) * ((1 - landing) * ν + ν + price d)) * (1 - (1 - price d) ^ k) := by
+        min 1 (covA x (H0.LmaxOf x) + (k : ℝ≥0∞) * ((1 - landing) * ν + ν + price d)) * (1 - (1 - price d) ^ (x - 1 - k)) := by
       funext d; unfold f covFnW FCovW covW covB FCov SCov CoverAny
       simp only [List.not_mem_nil, false_and, exists_false, ite_false, one_mul]
     rw [hrew]
     exact indexSymm_of_price_pair fun P _ => (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range x,
-      min 1 (covA x (H0.LmaxOf x) + (k : ℝ≥0∞) * ((1 - landing) * ν + ν + P)) * (1 - (1 - P) ^ k)
+      min 1 (covA x (H0.LmaxOf x) + (k : ℝ≥0∞) * ((1 - landing) * ν + ν + P)) * (1 - (1 - P) ^ (x - 1 - k))
   have hcovA_le : covA x (H0.LmaxOf x) ≤ ENNReal.ofReal (covAQ : ℝ) := covA_le_ofReal hxHi hLmax_le hS_pos hνR
   have hc1_eq : (1 - landing) * ν + ν = ENNReal.ofReal ((c1Q : ℝ) / (S : ℝ)) := one_sub_landing_add_nu_eq hS_pos hνR
   have hcovA_nn : (0 : ℝ) ≤ covAQ := by
@@ -3897,7 +5256,7 @@ theorem covCerts_startVal_le [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 
       let c := envE.cells.getD i defUCell
       let cc := covCerts.getD i ⟨0, defChernoff⟩
       let m := cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE c
-      let lin := (covAQ / 2 + uHi * (c1Q + cc.thr) / 3) * (uHi * m) + cc.cert.val
+      let lin := (covAQ / 2 + uHi * (c1Q + cc.thr) / 6) * (uHi * m) + cc.cert.val
       (0 : ℝ) ≤ (if lin ≤ 1 then lin else (1 : ℚ) : ℚ) ∧
       cellExpect (envMu envE) c f ≤ ENNReal.ofReal ((if lin ≤ 1 then lin else (1 : ℚ) : ℚ) : ℝ) := by
     intro i hi
@@ -3905,7 +5264,7 @@ theorem covCerts_startVal_le [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 
     set c := envE.cells.getD i defUCell
     set cc := covCerts.getD i ⟨0, defChernoff⟩
     set m := cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE c
-    set lin : ℚ := (covAQ / 2 + uHi * (c1Q + cc.thr) / 3) * (uHi * m) + cc.cert.val
+    set lin : ℚ := (covAQ / 2 + uHi * (c1Q + cc.thr) / 6) * (uHi * m) + cc.cert.val
     obtain ⟨hthr0, hval0, htail_bd⟩ := hcc_ok i hi
     have hmem : c ∈ envE.cells := by rw [show c = envE.cells[i]'hi from List.getD_eq_getElem _ _ hi]; exact List.getElem_mem hi
     have hmean_bd : cellExpect (envMu envE) c (fun d => ∑ l : Idx, varMark 0 (marksAt l d)) ≤ ENNReal.ofReal (m : ℝ) :=
@@ -3921,11 +5280,11 @@ theorem covCerts_startVal_le [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 
     · set T : ℝ≥0∞ := ENNReal.ofReal (cc.thr : ℝ) * ν
       have hpw := covFnW_le_of_thr x (H0.LmaxOf x) T
       have hcoef_le : (2 : ℝ≥0∞)⁻¹ * covA x (H0.LmaxOf x) +
-            (3 : ℝ≥0∞)⁻¹ * ((x : ℝ≥0∞) * ((1 - landing) * ν + ν + T)) ≤
-          ENNReal.ofReal ((covAQ / 2 + uHi * (c1Q + cc.thr) / 3 : ℚ) : ℝ) := by
+            (6 : ℝ≥0∞)⁻¹ * ((x : ℝ≥0∞) * ((1 - landing) * ν + ν + T)) ≤
+          ENNReal.ofReal ((covAQ / 2 + uHi * (c1Q + cc.thr) / 6 : ℚ) : ℝ) := by
         have h2inv : (2 : ℝ≥0∞)⁻¹ = ENNReal.ofReal (1 / 2) := by
           rw [one_div, ENNReal.ofReal_inv_of_pos (by norm_num)]; norm_num
-        have h3inv : (3 : ℝ≥0∞)⁻¹ = ENNReal.ofReal (1 / 3) := by
+        have h6inv : (6 : ℝ≥0∞)⁻¹ = ENNReal.ofReal (1 / 6) := by
           rw [one_div, ENNReal.ofReal_inv_of_pos (by norm_num)]; norm_num
         have hxT : (x : ℝ≥0∞) * ((1 - landing) * ν + ν + T) ≤ ENNReal.ofReal ((uHi * (c1Q + cc.thr) : ℚ) : ℝ) := by
           rw [hc1_eq]
@@ -3940,11 +5299,11 @@ theorem covCerts_startVal_le [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 
           rw [h1]
           exact mul_le_mul_of_nonneg_right (div_le_div_of_nonneg_right (by exact_mod_cast hxHi) hS_pos.le)
             (add_nonneg hc1_nn (by exact_mod_cast hthr0))
-        calc (2 : ℝ≥0∞)⁻¹ * covA x (H0.LmaxOf x) + (3 : ℝ≥0∞)⁻¹ * ((x : ℝ≥0∞) * ((1 - landing) * ν + ν + T))
+        calc (2 : ℝ≥0∞)⁻¹ * covA x (H0.LmaxOf x) + (6 : ℝ≥0∞)⁻¹ * ((x : ℝ≥0∞) * ((1 - landing) * ν + ν + T))
             ≤ ENNReal.ofReal (1 / 2) * ENNReal.ofReal (covAQ : ℝ) +
-              ENNReal.ofReal (1 / 3) * ENNReal.ofReal ((uHi * (c1Q + cc.thr) : ℚ) : ℝ) :=
-              add_le_add (by rw [h2inv]; exact mul_le_mul_right hcovA_le _) (by rw [h3inv]; exact mul_le_mul_right hxT _)
-          _ = ENNReal.ofReal ((covAQ / 2 + uHi * (c1Q + cc.thr) / 3 : ℚ) : ℝ) := by
+              ENNReal.ofReal (1 / 6) * ENNReal.ofReal ((uHi * (c1Q + cc.thr) : ℚ) : ℝ) :=
+              add_le_add (by rw [h2inv]; exact mul_le_mul_right hcovA_le _) (by rw [h6inv]; exact mul_le_mul_right hxT _)
+          _ = ENNReal.ofReal ((covAQ / 2 + uHi * (c1Q + cc.thr) / 6 : ℚ) : ℝ) := by
               rw [← ENNReal.ofReal_mul (by norm_num), ← ENNReal.ofReal_mul (by norm_num),
                 ← ENNReal.ofReal_add (by positivity) (mul_nonneg (by norm_num) (by
                   simp only [Rat.cast_mul, Rat.cast_add]; exact mul_nonneg huHi_nn (add_nonneg hc1_nn (by exact_mod_cast hthr0))))]
@@ -3966,18 +5325,18 @@ theorem covCerts_startVal_le [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 
         simp only [hiff]
       calc cellExpect (envMu envE) c f
           ≤ cellExpect (envMu envE) c (fun d =>
-              ((2 : ℝ≥0∞)⁻¹ * covA x (H0.LmaxOf x) + (3 : ℝ≥0∞)⁻¹ * ((x : ℝ≥0∞) * ((1 - landing) * ν + ν + T))) *
+              ((2 : ℝ≥0∞)⁻¹ * covA x (H0.LmaxOf x) + (6 : ℝ≥0∞)⁻¹ * ((x : ℝ≥0∞) * ((1 - landing) * ν + ν + T))) *
                 ((x : ℝ≥0∞) * price d) + (if T < price d then 1 else 0)) := cellExpect_mono _ _ hpw
-        _ = ((2 : ℝ≥0∞)⁻¹ * covA x (H0.LmaxOf x) + (3 : ℝ≥0∞)⁻¹ * ((x : ℝ≥0∞) * ((1 - landing) * ν + ν + T))) *
+        _ = ((2 : ℝ≥0∞)⁻¹ * covA x (H0.LmaxOf x) + (6 : ℝ≥0∞)⁻¹ * ((x : ℝ≥0∞) * ((1 - landing) * ν + ν + T))) *
               (((x : ℝ≥0∞) * ν) * cellExpect (envMu envE) c (fun d => ∑ l : Idx, varMark 0 (marksAt l d))) +
               cellExpect (envMu envE) c (fun d => if ENNReal.ofReal (cc.thr : ℝ) < ∑ l : Idx, varMark 0 (marksAt l d) then 1 else 0) := by
             simp_rw [hxp_eq]
             rw [cellExpect_add, cellExpect_const_mul, cellExpect_const_mul, hlt_eq]
-        _ ≤ ENNReal.ofReal ((covAQ / 2 + uHi * (c1Q + cc.thr) / 3 : ℚ) : ℝ) *
+        _ ≤ ENNReal.ofReal ((covAQ / 2 + uHi * (c1Q + cc.thr) / 6 : ℚ) : ℝ) *
               (ENNReal.ofReal (uHi : ℝ) * ENNReal.ofReal (m : ℝ)) + ENNReal.ofReal (cc.cert.val : ℝ) :=
             add_le_add (mul_le_mul' hcoef_le (mul_le_mul' hxν_le hmean_bd)) htail_bd
         _ = ENNReal.ofReal (lin : ℝ) := by
-            have hc_nn : (0 : ℝ) ≤ ((covAQ / 2 + uHi * (c1Q + cc.thr) / 3 : ℚ) : ℝ) := by
+            have hc_nn : (0 : ℝ) ≤ ((covAQ / 2 + uHi * (c1Q + cc.thr) / 6 : ℚ) : ℝ) := by
               simp only [Rat.cast_add, Rat.cast_div, Rat.cast_mul, Rat.cast_ofNat]
               exact add_nonneg (div_nonneg hcovA_nn (by norm_num))
                 (div_nonneg (mul_nonneg huHi_nn (add_nonneg hc1_nn (by exact_mod_cast hthr0))) (by norm_num))
@@ -4720,7 +6079,7 @@ theorem checkInterval_startBellman_add [Params] {envD : PoisEnvCert} (hpD : Pois
 theorem checkInterval_hh_le [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4 ≤ forsTrees)
     (hb32 : 2 ^ subtreeHeight < 2 ^ 32) {envE : PoisEnvCert} (hpE : PoisEnvProps envE)
     {nearTabs p1Tabs : List HingeTableCert}
-    (hnearTabs : ∀ t ∈ nearTabs, checkHingeTable digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE t = true)
+    (hnearTabs : ∀ t ∈ nearTabs, checkHingeTable digestBits totalHeight subtreeHeight forsTrees forsHeight 0 false envE t = true)
     (hp1Tabs : ∀ t ∈ p1Tabs, checkProbTable digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE t = true)
     {iv : IntervalCert} {x : ℕ} (hxHi : x ≤ iv.xHi) (hxS : (x : ℝ) < spaceReal) (h2xHi : 2 * iv.xHi < 2 ^ digestBits)
     (hwbar1 : H0.wbarOf x ≤ 1) {xlw meanP_mul : ℚ}
@@ -4925,7 +6284,8 @@ theorem checkInterval_hh_le [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4
       have hmem : nearTab ∈ nearTabs := by
         rw [show nearTab = nearTabs[iv.nearIdx]'hut.1.1 from List.getD_eq_getElem _ _ hut.1.1]
         exact List.getElem_mem hut.1.1
-      have ⟨hthr0, _, htab_ok⟩ := checkHingeTable_sound hHD hk4 hb32 0 hpE nearTab (hnearTabs nearTab hmem)
+      have ⟨hthr0, _, htab_ok⟩ := checkHingeTable_sound hHD hk4 hb32 0 false hpE nearTab (hnearTabs nearTab hmem)
+      simp only [varMarkCap_false] at htab_ok
       have hht := hingeTab_startVal_le hHD 0 (Or.inl rfl) hpE hthr0 htab_ok hwbar1 hxlw_le hxlw16
       simp only [↓reduceIte] at hht
       rwa [← hut.2]
@@ -4948,7 +6308,7 @@ theorem checkInterval_hh_le [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4
       have hmem : nearTab ∈ nearTabs := by
         rw [show nearTab = nearTabs[iv.nearIdx]'hut.1.1 from List.getD_eq_getElem _ _ hut.1.1]
         exact List.getElem_mem hut.1.1
-      have ⟨_, _, htab_ok⟩ := checkHingeTable_sound hHD hk4 hb32 0 hpE nearTab (hnearTabs nearTab hmem)
+      have ⟨_, _, htab_ok⟩ := checkHingeTable_sound hHD hk4 hb32 0 false hpE nearTab (hnearTabs nearTab hmem)
       have hc_nn : (0 : ℝ) ≤ (((List.range envE.cells.length).map fun i =>
           envE.cellP.getD i 0 * (nearTab.certs.getD i defChernoff).val).sum : ℚ) := by
         rw [list_sum_range_eq_finset, Rat.cast_sum]
@@ -5038,7 +6398,7 @@ theorem checkInterval_fail_coef [Params] {x : ℕ} (hx2 : x < 2 ^ digestBits) :
 theorem checkInterval_rat_sum [Params] (hHD : totalHeight ≤ digestBits) (hk4 : 4 ≤ forsTrees)
     (hb32 : 2 ^ subtreeHeight < 2 ^ 32) {envE : PoisEnvCert} (hpE : PoisEnvProps envE)
     {nearTabs p1Tabs : List HingeTableCert} {covCerts : List CovCellCert}
-    (hnearTabs : ∀ t ∈ nearTabs, checkHingeTable digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE t = true)
+    (hnearTabs : ∀ t ∈ nearTabs, checkHingeTable digestBits totalHeight subtreeHeight forsTrees forsHeight 0 false envE t = true)
     (hp1Tabs : ∀ t ∈ p1Tabs, checkProbTable digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE t = true)
     (hcovCerts : checkCovCerts digestBits totalHeight subtreeHeight forsTrees forsHeight envE covCerts = true)
     {iv : IntervalCert} (hub : iv.useBellman = true) (hbHi0 : 0 ≤ iv.bHi)
@@ -5082,7 +6442,7 @@ theorem checkInterval_rat_sum [Params] (hHD : totalHeight ≤ digestBits) (hk4 :
       let c := envE.cells.getD i defUCell
       let cc := covCerts.getD i ⟨0, defChernoff⟩
       let m := cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE c
-      let lin := (covAQ / 2 + uHi * (c1Q + cc.thr) / 3) * (uHi * m) + cc.cert.val
+      let lin := (covAQ / 2 + uHi * (c1Q + cc.thr) / 6) * (uHi * m) + cc.cert.val
       p * (if lin ≤ 1 then lin else 1)).sum
     let covRat : ℚ := ((covCells + envE.restProb) / (1 - envE.tail) + binE) / 2
     let nearDropRat : ℚ := ((2 : ℚ) ^ 32 / S) * (sCap + 3 * dcap) / 2
@@ -5149,7 +6509,7 @@ theorem checkInterval_rat_sum [Params] (hHD : totalHeight ≤ digestBits) (hk4 :
         have hmem : nearTab ∈ nearTabs := by
           rw [show nearTab = nearTabs[iv.nearIdx]'hut.1.1 from List.getD_eq_getElem _ _ hut.1.1]
           exact List.getElem_mem hut.1.1
-        have ⟨_, _, htab_ok⟩ := checkHingeTable_sound hHD hk4 hb32 0 hpE nearTab (hnearTabs nearTab hmem)
+        have ⟨_, _, htab_ok⟩ := checkHingeTable_sound hHD hk4 hb32 0 false hpE nearTab (hnearTabs nearTab hmem)
         have hc_nn : (0 : ℝ) ≤ (((List.range envE.cells.length).map fun i =>
             envE.cellP.getD i 0 * (nearTab.certs.getD i defChernoff).val).sum : ℚ) := by
           rw [list_sum_range_eq_finset, Rat.cast_sum]
@@ -5202,7 +6562,7 @@ theorem checkInterval_sound_bellman [Params] (hb0 : 0 < keptHeight topLayer)
     (hnb : neighborBound + 1 = 1561) {v : ℕ} (hv : numChains ≤ v) (hvS : v + 1 < 2 ^ digestBits) (hN38 : signatureLimit < 2 ^ 38)
     {envE envD : PoisEnvCert} (hpE : PoisEnvProps envE) (hpD : PoisEnvProps envD)
     {nearTabs p1Tabs : List HingeTableCert} {covCerts : List CovCellCert} {deltaCands : List DeltaCandCert}
-    (hnearTabs : ∀ t ∈ nearTabs, checkHingeTable digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE t = true)
+    (hnearTabs : ∀ t ∈ nearTabs, checkHingeTable digestBits totalHeight subtreeHeight forsTrees forsHeight 0 false envE t = true)
     (hp1Tabs : ∀ t ∈ p1Tabs, checkProbTable digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE t = true)
     (hcovCerts : checkCovCerts digestBits totalHeight subtreeHeight forsTrees forsHeight envE covCerts = true)
     (hdeltaCands : ∀ dc ∈ deltaCands, checkDeltaCand digestBits totalHeight subtreeHeight forsTrees forsHeight envD dc = true)
@@ -5270,7 +6630,7 @@ theorem checkInterval_sound_bellman [Params] (hb0 : 0 < keptHeight topLayer)
       let c := envE.cells.getD i defUCell
       let cc := covCerts.getD i ⟨0, defChernoff⟩
       let m := cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE c
-      let lin := (covAQ / 2 + uHi * (c1Q + cc.thr) / 3) * (uHi * m) + cc.cert.val
+      let lin := (covAQ / 2 + uHi * (c1Q + cc.thr) / 6) * (uHi * m) + cc.cert.val
       p * (if lin ≤ 1 then lin else 1)).sum
     let covRat : ℚ := ((covCells + envE.restProb) / (1 - envE.tail) + binE) / 2
     let uHi1 : ℚ := ((iv.xHi - 1 : ℕ) : ℚ) / S
@@ -5631,15 +6991,17 @@ theorem checkInterval_sound [Params] (hb0 : 0 < keptHeight topLayer)
     (hHD : totalHeight ≤ digestBits) (hk4 : 4 ≤ forsTrees) (hb32 : 2 ^ subtreeHeight < 2 ^ 32)
     (hnb : neighborBound + 1 = 1561) {v : ℕ} (hv : numChains ≤ v) (hvS : v + 1 < 2 ^ digestBits) (hN38 : signatureLimit < 2 ^ 38)
     {envE envD : PoisEnvCert} (hpE : PoisEnvProps envE) (hpD : PoisEnvProps envD)
+    {exactN6 : Option ExactN6Cert}
+    (hN6 : (match exactN6 with | none => true | some n6 => checkExactN6 digestBits totalHeight subtreeHeight forsTrees forsHeight signatureLimit envE.kMax n6) = true)
     {excTabs nearTabs p1Tabs : List HingeTableCert} {covCerts : List CovCellCert} {deltaCands : List DeltaCandCert}
-    (hexcTabs : ∀ t ∈ excTabs, checkHingeTable digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE t = true)
-    (hnearTabs : ∀ t ∈ nearTabs, checkHingeTable digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE t = true)
+    (hexcTabs : ∀ t ∈ excTabs, checkHingeTable digestBits totalHeight subtreeHeight forsTrees forsHeight 0 exactN6.isSome envE t = true)
+    (hnearTabs : ∀ t ∈ nearTabs, checkHingeTable digestBits totalHeight subtreeHeight forsTrees forsHeight 0 false envE t = true)
     (hp1Tabs : ∀ t ∈ p1Tabs, checkProbTable digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE t = true)
     (hcovCerts : checkCovCerts digestBits totalHeight subtreeHeight forsTrees forsHeight envE covCerts = true)
     (hdeltaCands : ∀ dc ∈ deltaCands, checkDeltaCand digestBits totalHeight subtreeHeight forsTrees forsHeight envD dc = true)
     {iv : IntervalCert}
     (hok : checkInterval digestBits v totalHeight subtreeHeight forsTrees forsHeight signatureLimit
-      envE envD excTabs nearTabs p1Tabs covCerts deltaCands iv = true)
+      envE envD exactN6 excTabs nearTabs p1Tabs covCerts deltaCands iv = true)
     (Q : ℕ) (hQ : Q < 2 ^ 256) (a x : ℕ) (hxLo : iv.xLo ≤ x) (hxHi : x ≤ iv.xHi)
     (adversary : Game.Adversary) (hbound : Game.HasHashQueryBound adversary Q)
     (hown : Game.HasOwnQueryBound adversary a) (hax : a + verifierHashCalls ≤ x) :
@@ -5673,7 +7035,9 @@ theorem checkInterval_sound [Params] (hb0 : 0 < keptHeight topLayer)
         1 - 1 / expUp ((iv.xLo : ℚ) * a0 / (1 - a0)) 12 64 else 1
     p * (if lin ≤ expB then lin else expB)).sum
   set excRest : ℚ := if bLoUb * envE.restProb ≤ uLo * envE.restP then bLoUb * envE.restProb else uLo * envE.restP
-  set excRat : ℚ := ((bLoUb * excCells + excRest) / (1 - envE.tail) + binE) / (2 * uLo)
+  set excN6 : ℚ := excN6Val digestBits totalHeight subtreeHeight forsTrees forsHeight iv.xLo bStar bLoUb uLo binE exactN6
+  set excRatBase : ℚ := ((bLoUb * excCells + excRest) / (1 - envE.tail) + binE) / (2 * uLo)
+  set excRat : ℚ := excRatBase + excN6
   set lossRat : ℚ := (1 - iv.bLo) / (2 * uLo)
   set meanP_mul : ℚ := envE.meanPTot / (1 - envE.tail) + S * binE
   set gNewRat : ℚ := (lwHi / 2) * (meanP_mul * (1 + (if iv.useBellman then ((forsTrees + 1 : ℕ) : ℚ) * (iv.bHi / 1561) else 0)))
@@ -5694,7 +7058,10 @@ theorem checkInterval_sound [Params] (hb0 : 0 < keptHeight topLayer)
       (cStar ≤ 1 ∨ (1 - uLo) * expUp (uLo * cStar) 4 64 ≤ 1) ∧
       0 ≤ iv.bLo ∧ (iv.bLo ≤ (1 - uLo) * (1 - uLo) ∨ ((iv.xLo : ℚ) / (S - 1) < 16 ∧ iv.bLo * expUp ((iv.xLo : ℚ) / (S - 1)) 10 64 ≤ 1 - uLo)) ∧
       0 ≤ iv.bHi ∧ (iv.bHi ≤ (1 - 1 / S) * (1 - uHi) * (1 - uHi) ∨ ((iv.xHi : ℚ) / (S - 1) < 16 ∧ iv.bHi * expUp ((iv.xHi : ℚ) / (S - 1)) 10 64 ≤ (1 - 1 / S) * (1 - uHi))) ∧
-      (∀ i < envE.cells.length, (excTab.certs.getD i defChernoff).val < S - bStar) := by
+      (∀ i < envE.cells.length, (excTab.certs.getD i defChernoff).val < S - bStar) ∧
+      (∀ n6, exactN6 = some n6 →
+        classLawHinge digestBits totalHeight forsTrees forsHeight 6 bStar + n6.meanRest < S - bStar ∧
+        yM1Hi digestBits totalHeight forsTrees forsHeight 7 + n6.meanRest < S - bStar) := by
     have hsplit : (decide (1 ≤ iv.xLo) && decide (iv.xLo ≤ iv.xHi) && decide (2 * iv.xHi < 2 ^ digestBits) &&
       decide (iv.xHi + 2 ^ 32 + (Mscan - 1) * lmaxHi + (2 * Mscan - 1) ≤ 2 ^ digestBits) &&
       decide (xlw < 16) && decide (wMinArg < 16) && decide (iv.excIdx < excTabs.length) &&
@@ -5707,10 +7074,9 @@ theorem checkInterval_sound [Params] (hb0 : 0 < keptHeight topLayer)
       (decide (iv.bHi ≤ (1 - 1 / S) * (1 - uHi) * (1 - uHi)) ||
         (decide ((iv.xHi : ℚ) / (S - 1) < 16) && decide (iv.bHi * expUp ((iv.xHi : ℚ) / (S - 1)) 10 64 ≤ (1 - 1 / S) * (1 - uHi)))) &&
       ((List.range envE.cells.length).all fun i =>
-        decide ((excTab.certs.getD i defChernoff).val < S - bStar))) = true := by
-      cases hub : iv.useBellman
-      · simp only [hub, Bool.not_false, ↓reduceIte] at hok
-        exact ((Bool.and_eq_true _ _).mp hok).1
+        decide ((excTab.certs.getD i defChernoff).val < S - bStar)) &&
+      okExactN6 digestBits totalHeight forsTrees forsHeight bStar S exactN6) = true := by
+      by_cases hub : iv.useBellman = true
       · simp only [hub, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hok
         have h1 := ((Bool.and_eq_true _ _).mp hok).1
         have h2 := ((Bool.and_eq_true _ _).mp h1).1
@@ -5726,13 +7092,19 @@ theorem checkInterval_sound [Params] (hb0 : 0 < keptHeight topLayer)
         have h12 := ((Bool.and_eq_true _ _).mp h11).1
         have h13 := ((Bool.and_eq_true _ _).mp h12).1
         exact ((Bool.and_eq_true _ _).mp h13).1
+      · have hubf : iv.useBellman = false := Bool.eq_false_iff.2 hub
+        simp only [hubf, Bool.not_false, ↓reduceIte] at hok
+        exact ((Bool.and_eq_true _ _).mp hok).1
     simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hsplit
-    rcases hsplit with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩,
-      h13⟩, h14⟩, h15⟩, h16⟩, h17⟩
-    exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16,
-      fun i hi => of_decide_eq_true (list_all_range_iff.1 h17 i hi)⟩
+    rcases hsplit with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩,
+      h13⟩, h14⟩, h15⟩, h16⟩, h17⟩, h18⟩
+    refine ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16,
+      fun i hi => of_decide_eq_true (list_all_range_iff.1 h17 i hi), ?_⟩
+    intro n6 hopt
+    rw [hopt] at h18
+    simpa only [okExactN6, Bool.and_eq_true, decide_eq_true_eq] using h18
   rcases hok_common with ⟨hxLo1, hxLoHi, h2xHi, hfairHi_q, hxlw16, hwMin16, hexcIdx, hbStar0, hbStarS,
-    hcStar0, huc16, hucChk, hbLo0, hbLoChk, hbHi0, hbHiChk, ha0lt⟩
+    hcStar0, huc16, hucChk, hbLo0, hbLoChk, hbHi0, hbHiChk, ha0lt, hN6_lt⟩
   have hMscan_eq : Mscan = H0.scanM := rfl
   have hlmax_eq : lmaxHi = H0.LmaxOf iv.xHi := rfl
   have hfairHi : iv.xHi + 2 ^ 32 + (H0.scanM - 1) * H0.LmaxOf iv.xHi + (2 * H0.scanM - 1) ≤ 2 ^ digestBits := by
@@ -5806,30 +7178,107 @@ theorem checkInterval_sound [Params] (hb0 : 0 < keptHeight topLayer)
   have hexcTab_mem : excTab ∈ excTabs := by
     rw [show excTab = excTabs[iv.excIdx]'hexcIdx from List.getD_eq_getElem _ _ hexcIdx]
     exact List.getElem_mem hexcIdx
-  have ⟨_, hexc_len, hexc_ok⟩ := checkHingeTable_sound hHD hk4 hb32 0 hpE excTab (hexcTabs excTab hexcTab_mem)
-  have hexc_le : startVal (H0.wbarOf x) (excFn x) x ≤ (2 * (x : ℝ≥0∞) * ν) * ENNReal.ofReal (excRat : ℝ) :=
-    excRat_sound hHD hpE hexc_len hexc_ok hxLo1 hxLo hxHi h2xHi hwbar1 hxlw_le hxlw16
+  have ⟨_, hexc_len, hexc_ok⟩ := checkHingeTable_sound hHD hk4 hb32 0 exactN6.isSome hpE excTab (hexcTabs excTab hexcTab_mem)
+  have hexc_base : startVal (H0.wbarOf x) (if exactN6.isSome then excFnCap5 x else excFn x) x ≤
+      (2 * (x : ℝ≥0∞) * ν) * ENNReal.ofReal (excRatBase : ℝ) :=
+    excRat_sound hHD exactN6.isSome hpE hexc_len hexc_ok hxLo1 hxLo hxHi h2xHi hwbar1 hxlw_le hxlw16
       hbStar0 hbStarS hcStar0 huc16 hucChk ha0lt
-  -- Bound `2^D * startVal wbar price x ≤ ofReal meanP_mul` and `2^D * startVal wbar priceNear x ≤ ofReal meanC_mul`
+  have hxlw_nn : (0 : ℚ) ≤ xlw := by
+    have : (0 : ℝ) ≤ (x : ℝ) * (landing * H0.wbarOf x).toReal := mul_nonneg (Nat.cast_nonneg _) ENNReal.toReal_nonneg
+    exact Rat.cast_nonneg.1 (this.trans hxlw_le)
+  have hbinE_nn : (0 : ℝ) ≤ binE := by
+    simp only [binE, Rat.cast_div, Rat.cast_pow, Rat.cast_ofNat]
+    exact div_nonneg ((Real.exp_pos _).le.trans (binExp_le le_rfl hxlw_nn hxlw16)) (by positivity)
+  have hbUb_nn' : (0 : ℝ) ≤ bLoUb := by
+    have huR : (iv.xLo : ℝ) / (S : ℝ) = (uLo : ℝ) := by simp only [uLo, Rat.cast_div, Rat.cast_natCast]
+    have h1u : (0 : ℝ) ≤ 1 - (uLo : ℝ) := by
+      rw [← huR, sub_nonneg, div_le_one hS_pos]; unfold S; exact_mod_cast (by omega : iv.xLo ≤ 2 ^ digestBits)
+    have he1 : (1 : ℝ) ≤ (expLow uLo 16 64 : ℝ) := by exact_mod_cast one_le_expLow uLo 16 64 (by unfold uLo S; positivity)
+    simp only [bLoUb, Rat.cast_div, Rat.cast_sub, Rat.cast_one]; exact div_nonneg h1u (by linarith only [he1])
+  have h1tE_pos : (0 : ℝ) < 1 - (envE.tail : ℝ) := by
+    have hlt1 : (envE.tail : ℝ) < 1 := by exact_mod_cast hpE.htail_lt1
+    linarith only [hlt1]
+  have hexcBase_nn : (0 : ℝ) ≤ excRatBase := by
+    have hrest_nn : (0 : ℝ) ≤ excRest := by
+      dsimp only [excRest]; split_ifs
+      · rw [Rat.cast_mul]; exact mul_nonneg hbUb_nn' (by exact_mod_cast hpE.hrestProb_nn)
+      · rw [Rat.cast_mul]; exact mul_nonneg (by unfold uLo S; positivity) (by exact_mod_cast hpE.hrestP_nn)
+    have hcells_nn : (0 : ℝ) ≤ excCells := by
+      simp only [excCells, list_sum_range_eq_finset, Rat.cast_sum]
+      refine Finset.sum_nonneg fun i hi => ?_
+      have hi' := Finset.mem_range.1 hi
+      exact excCells_term_nonneg iv.xLo (env_cellP_nonneg hpE hi')
+        (div_nonneg (hexc_ok i hi').1 (sub_nonneg.2 hbStarS.le)) ((div_lt_one (sub_pos.2 hbStarS)).2 (ha0lt i hi'))
+    simp only [excRatBase, uLo, Rat.cast_div, Rat.cast_add, Rat.cast_mul, Rat.cast_sub, Rat.cast_one, Rat.cast_ofNat, Rat.cast_natCast]
+    exact div_nonneg (add_nonneg (div_nonneg (add_nonneg (mul_nonneg hbUb_nn' hcells_nn) hrest_nn) h1tE_pos.le) hbinE_nn)
+      (by positivity)
+  have hexcN6_nn : (0 : ℝ) ≤ excN6 := by
+    cases hopt : exactN6 with
+    | none => simp [excN6, excN6Val, hopt]
+    | some n6 =>
+        simp only [hopt] at hN6
+        have ⟨hN6_6, hN6_7⟩ := hN6_lt n6 hopt
+        have ⟨_, _, hp6_0, _, hp7_0, _, hp8_0, _, hmr_0, _, hp8g_0, _⟩ := checkExactN6_sound hHD envE.kMax n6 hN6
+        have ha6_nn : (0 : ℚ) ≤ (classLawHinge digestBits totalHeight forsTrees forsHeight 6 bStar + n6.meanRest) / (S - bStar) :=
+          div_nonneg (add_nonneg (classLawHinge_nonneg _ _ _ _ 6 bStar) hmr_0) (sub_nonneg.2 hbStarS.le)
+        have ha6_lt1 : (classLawHinge digestBits totalHeight forsTrees forsHeight 6 bStar + n6.meanRest) / (S - bStar) < 1 :=
+          (div_lt_one (sub_pos.2 hbStarS)).2 hN6_6
+        have ha7_nn : (0 : ℚ) ≤ (yM1Hi digestBits totalHeight forsTrees forsHeight 7 + n6.meanRest) / (S - bStar) :=
+          div_nonneg (add_nonneg (varM1Hi_nonneg _ _ _ _ 0 7) hmr_0) (sub_nonneg.2 hbStarS.le)
+        have ha7_lt1 : (yM1Hi digestBits totalHeight forsTrees forsHeight 7 + n6.meanRest) / (S - bStar) < 1 :=
+          (div_lt_one (sub_pos.2 hbStarS)).2 hN6_7
+        have hf6_nn := excCells_term_nonneg (p := 1) iv.xLo (by norm_num) ha6_nn ha6_lt1
+        have hf7_nn := excCells_term_nonneg (p := 1) iv.xLo (by norm_num) ha7_nn ha7_lt1
+        simp only [one_mul] at hf6_nn hf7_nn
+        have ht8_nn' : (0 : ℝ) ≤ ((if bLoUb * (2 ^ subtreeHeight : ℚ) * n6.pBin8Ge ≤ uLo * n6.price8Ge then
+            bLoUb * (2 ^ subtreeHeight : ℚ) * n6.pBin8Ge else uLo * n6.price8Ge : ℚ) : ℝ) := by
+          split_ifs
+          · simp only [Rat.cast_mul, Rat.cast_pow, Rat.cast_ofNat]
+            exact mul_nonneg (mul_nonneg hbUb_nn' (by positivity)) (by exact_mod_cast hp8_0)
+          · simp only [uLo, Rat.cast_mul, Rat.cast_div, Rat.cast_natCast]
+            exact mul_nonneg (div_nonneg (Nat.cast_nonneg _) hS_pos.le) (by exact_mod_cast hp8g_0)
+        simp only [excN6, excN6Val, hopt, Rat.cast_div, Rat.cast_add, Rat.cast_mul, Rat.cast_pow, Rat.cast_ofNat]
+        refine div_nonneg (add_nonneg (add_nonneg (mul_nonneg (mul_nonneg hbUb_nn' (by positivity))
+          (add_nonneg (mul_nonneg (by exact_mod_cast hp6_0) hf6_nn) (mul_nonneg (by exact_mod_cast hp7_0) hf7_nn)))
+          ht8_nn') hbinE_nn) ?_
+        simp only [uLo, Rat.cast_div, Rat.cast_natCast]; positivity
+  have hexc_le : startVal (H0.wbarOf x) (excFn x) x ≤ (2 * (x : ℝ≥0∞) * ν) * ENNReal.ofReal (excRat : ℝ) := by
+    cases hopt : exactN6 with
+    | none =>
+        have hbase : startVal (H0.wbarOf x) (excFn x) x ≤ (2 * (x : ℝ≥0∞) * ν) * ENNReal.ofReal (excRatBase : ℝ) := by
+          simpa [hopt] using hexc_base
+        have hrat_eq : excRat = excRatBase := by simp [excRat, excN6, excN6Val, hopt]
+        rwa [hrat_eq]
+    | some n6 =>
+        have hbase : startVal (H0.wbarOf x) (excFnCap5 x) x ≤ (2 * (x : ℝ≥0∞) * ν) * ENNReal.ofReal (excRatBase : ℝ) := by
+          simpa [hopt] using hexc_base
+        simp only [hopt] at hN6
+        have ⟨hN6_6, hN6_7⟩ := hN6_lt n6 hopt
+        have hn6_le : startVal (H0.wbarOf x) (excFnGe6 x) x ≤ (2 * (x : ℝ≥0∞) * ν) * ENNReal.ofReal (excN6 : ℝ) := by
+          dsimp only [excN6]; rw [hopt]
+          exact excN6_sound hHD hk4 envE.kMax hN6 hxLo1 hxLo hxHi h2xHi hwbar1 hxlw_le hxlw16
+            hbStar0 hbStarS hcStar0 huc16 hucChk hN6_6 hN6_7
+        calc startVal (H0.wbarOf x) (excFn x) x
+            ≤ startVal (H0.wbarOf x) (fun d => excFnCap5 x d + excFnGe6 x d) x :=
+              startVal_mono _ (excFn_le_cap5_add_ge6' x) x
+          _ = startVal (H0.wbarOf x) (excFnCap5 x) x + startVal (H0.wbarOf x) (excFnGe6 x) x :=
+              startVal_add _ _ _ x
+          _ ≤ (2 * (x : ℝ≥0∞) * ν) * ENNReal.ofReal (excRatBase : ℝ) +
+                (2 * (x : ℝ≥0∞) * ν) * ENNReal.ofReal (excN6 : ℝ) := add_le_add hbase hn6_le
+          _ = (2 * (x : ℝ≥0∞) * ν) * ENNReal.ofReal (excRat : ℝ) := by
+              rw [← mul_add, ← ENNReal.ofReal_add hexcBase_nn hexcN6_nn]
+              congr 2; simp only [excRat, Rat.cast_add]
+  -- Bound `2^D * startVal wbar price x ≤ ofReal meanP_mul`
   have hμE_pos : (0 : ℝ≥0) < envMu envE := by
     change (0 : ℝ) < (envMu envE : ℝ); rw [hpE.hμ_eq]; exact_mod_cast hpE.hμ_pos
   have htE1 : ENNReal.ofReal (envE.tail : ℝ) < 1 := by
     rw [← ENNReal.ofReal_one]; exact (ENNReal.ofReal_lt_ofReal_iff zero_lt_one).2 (by exact_mod_cast hpE.htail_lt1)
-  have h1tE_pos : (0 : ℝ) < 1 - (envE.tail : ℝ) := by
-    have hlt1 : (envE.tail : ℝ) < 1 := by exact_mod_cast hpE.htail_lt1
-    linarith only [hlt1]
-  have hxlw_nn : (0 : ℚ) ≤ xlw := by
-    have : (0 : ℝ) ≤ (x : ℝ) * (landing * H0.wbarOf x).toReal := mul_nonneg (Nat.cast_nonneg _) ENNReal.toReal_nonneg
-    exact Rat.cast_nonneg.1 (this.trans hxlw_le)
   have hbinE_le : ENNReal.ofReal (Real.exp (31 * ((x : ℝ) * (landing * H0.wbarOf x).toReal)) / 32 ^ (envE.kMax + 1)) ≤
       ENNReal.ofReal (binE : ℝ) := by
     refine ENNReal.ofReal_le_ofReal ?_
     simp only [binE, Rat.cast_div, Rat.cast_pow, Rat.cast_ofNat]
     exact div_le_div_of_nonneg_right
       (binExp_le hxlw_le hxlw_nn hxlw16) (by positivity)
-  have hbinE_nn : (0 : ℝ) ≤ binE := by
-    simp only [binE, Rat.cast_div, Rat.cast_pow, Rat.cast_ofNat]
-    exact div_nonneg ((Real.exp_pos _).le.trans (binExp_le le_rfl hxlw_nn hxlw16)) (by positivity)
   have hmeanP_nn : (0 : ℝ) ≤ envE.meanPTot := by
     by_contra hlt; push Not at hlt
     have h0 := hpE.hmeanPTot; rw [ENNReal.ofReal_eq_zero.2 hlt.le] at h0
@@ -5877,32 +7326,7 @@ theorem checkInterval_sound [Params] (hb0 : 0 < keptHeight topLayer)
     simp only [lossRat, uLo, Rat.cast_div, Rat.cast_sub, Rat.cast_mul, Rat.cast_one, Rat.cast_ofNat, Rat.cast_natCast]
     exact div_nonneg (by linarith only [h1]) (by positivity)
   have hexc_nn : (0 : ℝ) ≤ excRat := by
-    have hrest_nn : (0 : ℝ) ≤ excRest := by
-      dsimp only [excRest]; split_ifs
-      · rw [Rat.cast_mul]
-        have hbUb_nn' : (0 : ℝ) ≤ bLoUb := by
-          have huR : (iv.xLo : ℝ) / (S : ℝ) = (uLo : ℝ) := by simp only [uLo, Rat.cast_div, Rat.cast_natCast]
-          have h1u : (0 : ℝ) ≤ 1 - (uLo : ℝ) := by
-            rw [← huR, sub_nonneg, div_le_one hS_pos]; unfold S; exact_mod_cast (by omega : iv.xLo ≤ 2 ^ digestBits)
-          have he1 : (1 : ℝ) ≤ (expLow uLo 16 64 : ℝ) := by exact_mod_cast one_le_expLow uLo 16 64 (by unfold uLo S; positivity)
-          simp only [bLoUb, Rat.cast_div, Rat.cast_sub, Rat.cast_one]; exact div_nonneg h1u (by linarith only [he1])
-        exact mul_nonneg hbUb_nn' (by exact_mod_cast hpE.hrestProb_nn)
-      · rw [Rat.cast_mul]; exact mul_nonneg (by unfold uLo S; positivity) (by exact_mod_cast hpE.hrestP_nn)
-    have hcells_nn : (0 : ℝ) ≤ excCells := by
-      simp only [excCells, list_sum_range_eq_finset, Rat.cast_sum]
-      refine Finset.sum_nonneg fun i hi => ?_
-      have hi' := Finset.mem_range.1 hi
-      exact excCells_term_nonneg iv.xLo (env_cellP_nonneg hpE hi')
-        (div_nonneg (hexc_ok i hi').1 (sub_nonneg.2 hbStarS.le)) ((div_lt_one (sub_pos.2 hbStarS)).2 (ha0lt i hi'))
-    have hbUb_nn' : (0 : ℝ) ≤ bLoUb := by
-      have huR : (iv.xLo : ℝ) / (S : ℝ) = (uLo : ℝ) := by simp only [uLo, Rat.cast_div, Rat.cast_natCast]
-      have h1u : (0 : ℝ) ≤ 1 - (uLo : ℝ) := by
-        rw [← huR, sub_nonneg, div_le_one hS_pos]; unfold S; exact_mod_cast (by omega : iv.xLo ≤ 2 ^ digestBits)
-      have he1 : (1 : ℝ) ≤ (expLow uLo 16 64 : ℝ) := by exact_mod_cast one_le_expLow uLo 16 64 (by unfold uLo S; positivity)
-      simp only [bLoUb, Rat.cast_div, Rat.cast_sub, Rat.cast_one]; exact div_nonneg h1u (by linarith only [he1])
-    simp only [excRat, uLo, Rat.cast_div, Rat.cast_add, Rat.cast_mul, Rat.cast_sub, Rat.cast_one, Rat.cast_ofNat, Rat.cast_natCast]
-    exact div_nonneg (add_nonneg (div_nonneg (add_nonneg (mul_nonneg hbUb_nn' hcells_nn) hrest_nn) h1tE_pos.le) hbinE_nn)
-      (by positivity)
+    simp only [excRat, Rat.cast_add]; exact add_nonneg hexcBase_nn hexcN6_nn
   -- Now split on `iv.useBellman`!
   cases hub : iv.useBellman
   · -- Branch 1: Pure `RouteOnlyA` (`!iv.useBellman`)
@@ -6003,7 +7427,7 @@ theorem checkInterval_sound [Params] (hb0 : 0 < keptHeight topLayer)
       let c := envE.cells.getD i defUCell
       let cc := covCerts.getD i ⟨0, defChernoff⟩
       let m := cellMeanHi digestBits totalHeight subtreeHeight forsTrees forsHeight 0 envE c
-      let lin := (covAQ / 2 + uHi * (c1Q + cc.thr) / 3) * (uHi * m) + cc.cert.val
+      let lin := (covAQ / 2 + uHi * (c1Q + cc.thr) / 6) * (uHi * m) + cc.cert.val
       p * (if lin ≤ 1 then lin else 1)).sum
     set covRat : ℚ := ((covCells + envE.restProb) / (1 - envE.tail) + binE) / 2
     set uHi1 : ℚ := ((iv.xHi - 1 : ℕ) : ℚ) / S
@@ -6063,14 +7487,14 @@ theorem det_small_caseUnified [Params] (hb0 : 0 < keptHeight topLayer) (D v H b 
   subst hD hH hb hk ha hN
   unfold checkUnifiedCert at hok
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hok
-  rcases hok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hHD, hk4⟩, _⟩, hEnvE⟩, hEnvD⟩, hExc⟩, hNear⟩, hP1⟩, hCovCerts⟩, hDC⟩, hCov⟩, hIvs⟩
+  rcases hok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hHD, hk4⟩, _⟩, hEnvE⟩, hEnvD⟩, hN6⟩, hExc⟩, hNear⟩, hP1⟩, hCovCerts⟩, hDC⟩, hCov⟩, hIvs⟩
   have hpE := checkPoisEnv_sound hHD cert.envExc hEnvE
   have hpD := checkPoisEnv_sound hHD cert.envDelta hEnvD
   have hb32 : 2 ^ subtreeHeight < 2 ^ 32 := hpE.hb32
   have hN38 : signatureLimit < 2 ^ 38 := hpE.hN38
   obtain ⟨iv, hiv_mem, hiv_lo, hiv_hi⟩ := checkIntervalsCover_sound cert.qCut 1 cert.intervals hCov x hx1 hxCut
   rw [List.all_eq_true] at hExc hNear hP1 hDC hIvs
-  exact checkInterval_sound hb0 hHD hk4 hb32 hnb hv hvS hN38 hpE hpD hExc hNear hP1 hCovCerts hDC (hIvs iv hiv_mem)
+  exact checkInterval_sound hb0 hHD hk4 hb32 hnb hv hvS hN38 hpE hpD hN6 hExc hNear hP1 hCovCerts hDC (hIvs iv hiv_mem)
     Q hQ own x hiv_lo hiv_hi adversary hbound hown hax
 
 end UnifiedClosing

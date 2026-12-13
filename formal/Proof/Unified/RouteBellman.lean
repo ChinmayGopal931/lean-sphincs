@@ -66,7 +66,7 @@ noncomputable def covW (x Lmax k : ℕ) (d : Multiset View) : ℝ≥0∞ :=
   min 1 (covA x Lmax + (k : ℝ≥0∞) * covB d)
 
 noncomputable def FCovW (x Lmax r : ℕ) (P : List PV) (d : Multiset View) : ℝ≥0∞ :=
-  (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov k P d
+  (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov (r - 1 - k) P d
 
 noncomputable def covFnW (x Lmax : ℕ) (d : Multiset View) : ℝ≥0∞ :=
   FCovW x Lmax x [] d
@@ -620,31 +620,37 @@ theorem covW_le_one (x Lmax k : ℕ) (d : Multiset View) : covW x Lmax k d ≤ 1
 theorem FCovW_monoP (x Lmax r : ℕ) (hrx : r ≤ x) : MonoP (FCovW x Lmax r) where
   monoP := fun {P₁ P₂} hsub d => by
     unfold FCovW
-    exact mul_le_mul_right (Finset.sum_le_sum fun k _ => mul_le_mul_right ((FCov_monoP k).monoP hsub d) _) _
+    exact mul_le_mul_right (Finset.sum_le_sum fun k _ => mul_le_mul_right ((FCov_monoP (r - 1 - k)).monoP hsub d) _) _
   monoD := fun P d₁ d₂ hle => by
     unfold FCovW
     exact mul_le_mul_right (Finset.sum_le_sum fun k _ =>
-      mul_le_mul' (covW_monoD x Lmax k _ _ hle) ((FCov_monoP k).monoD P _ _ hle)) _
+      mul_le_mul' (covW_monoD x Lmax k _ _ hle) ((FCov_monoP (r - 1 - k)).monoD P _ _ hle)) _
   le_one := fun P d => by
     unfold FCovW
     by_cases hx0 : x = 0
     · subst hx0
       have hr0 : r = 0 := by omega
       subst hr0; simp
-    · calc (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov k P d
+    · calc (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov (r - 1 - k) P d
           ≤ (x : ℝ≥0∞)⁻¹ * ∑ _k ∈ Finset.range r, (1 : ℝ≥0∞) :=
-            mul_le_mul_right (Finset.sum_le_sum fun k _ => mul_le_one' (covW_le_one x Lmax k d) ((FCov_monoP k).le_one P d)) _
+            mul_le_mul_right (Finset.sum_le_sum fun k _ => mul_le_one' (covW_le_one x Lmax k d) ((FCov_monoP (r - 1 - k)).le_one P d)) _
         _ = (x : ℝ≥0∞)⁻¹ * (r : ℝ≥0∞) := by simp
         _ ≤ (x : ℝ≥0∞)⁻¹ * (x : ℝ≥0∞) := mul_le_mul_right (by exact_mod_cast hrx) _
         _ = 1 := ENNReal.inv_mul_cancel (by exact_mod_cast hx0) (ENNReal.natCast_ne_top x)
 
-theorem FCovW_succ (x Lmax r : ℕ) (P : List PV) (d : Multiset View) :
-    FCovW x Lmax (r + 1) P d = FCovW x Lmax r P d + (x : ℝ≥0∞)⁻¹ * (covW x Lmax r d * FCov r P d) := by
-  unfold FCovW; rw [Finset.sum_range_succ, mul_add]
+theorem FCovW_succ_ge (x Lmax r : ℕ) (P : List PV) (d : Multiset View) :
+    FCovW x Lmax r P d + (x : ℝ≥0∞)⁻¹ * (covW x Lmax r d * FCov 0 P d) ≤ FCovW x Lmax (r + 1) P d := by
+  unfold FCovW
+  rw [Finset.sum_range_succ, mul_add, Nat.add_sub_cancel, Nat.sub_self]
+  refine add_le_add (mul_le_mul_right (Finset.sum_le_sum fun k hk => ?_) _) le_rfl
+  have hkr : k < r := Finset.mem_range.1 hk
+  have heq : r - k = (r - 1 - k) + 1 := by omega
+  rw [heq]
+  exact mul_le_mul_right (FCov_h1 (r - 1 - k) P d) _
 
 theorem FCovW_h1 (x Lmax r : ℕ) (P : List PV) (d : Multiset View) :
-    FCovW x Lmax r P d ≤ FCovW x Lmax (r + 1) P d := by
-  rw [FCovW_succ]; exact le_self_add
+    FCovW x Lmax r P d ≤ FCovW x Lmax (r + 1) P d :=
+  le_self_add.trans (FCovW_succ_ge x Lmax r P d)
 
 theorem FCovW_h2 (x Lmax r : ℕ) (q : Pair) (P : List PV) (d : Multiset View) :
     landing * (freshAvg Finset.univ fun v => FCovW x Lmax r ((q, v) :: P) d) + (1 - landing) * FCovW x Lmax r P d ≤
@@ -655,18 +661,21 @@ theorem FCovW_h2 (x Lmax r : ℕ) (q : Pair) (P : List PV) (d : Multiset View) :
   unfold FCovW
   rw [freshAvg_mul, hsum_avg]
   simp_rw [freshAvg_mul]
-  calc landing * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * freshAvg Finset.univ fun v => FCov k ((q, v) :: P) d) +
-        (1 - landing) * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov k P d)
+  calc landing * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * freshAvg Finset.univ fun v => FCov (r - 1 - k) ((q, v) :: P) d) +
+        (1 - landing) * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov (r - 1 - k) P d)
       = (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d *
-          (landing * (freshAvg Finset.univ fun v => FCov k ((q, v) :: P) d) + (1 - landing) * FCov k P d) := by
+          (landing * (freshAvg Finset.univ fun v => FCov (r - 1 - k) ((q, v) :: P) d) + (1 - landing) * FCov (r - 1 - k) P d) := by
         rw [← mul_assoc, mul_comm landing, mul_assoc, ← mul_assoc (1 - landing), mul_comm (1 - landing), mul_assoc,
           ← mul_add, Finset.mul_sum, Finset.mul_sum, ← Finset.sum_add_distrib]
         congr 1; refine Finset.sum_congr rfl fun k _ => by ring
-    _ ≤ (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax (k + 1) d * FCov (k + 1) P d :=
-        mul_le_mul_right (Finset.sum_le_sum fun k _ =>
-          mul_le_mul' (covW_monoK x Lmax (Nat.le_succ k) d) (FCov_h2 k q P d)) _
-    _ ≤ (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range (r + 1), covW x Lmax k d * FCov k P d := by
-        rw [Finset.sum_range_succ']; exact mul_le_mul_right le_self_add _
+    _ ≤ (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov (r - k) P d := by
+        refine mul_le_mul_right (Finset.sum_le_sum fun k hk => ?_) _
+        have hkr : k < r := Finset.mem_range.1 hk
+        have heq : r - k = (r - 1 - k) + 1 := by omega
+        rw [heq]
+        exact mul_le_mul_right (FCov_h2 (r - 1 - k) q P d) _
+    _ ≤ (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range (r + 1), covW x Lmax k d * FCov (r + 1 - 1 - k) P d := by
+        rw [Finset.sum_range_succ]; simp only [Nat.add_sub_cancel]; exact mul_le_mul_right le_self_add _
 
 theorem FCovW_h3 (x Lmax r : ℕ) (hrx : r ≤ x) (q : Pair) (P : List PV) (d : Multiset View) :
     landing * ((freshAvg Finset.univ fun v => FCovW x Lmax r ((q, v) :: P) d) - FCovW x Lmax r P d) ≤ price d := by
@@ -687,27 +696,27 @@ theorem FCovW_h3 (x Lmax r : ℕ) (hrx : r ≤ x) (q : Pair) (P : List PV) (d : 
   by_cases hx0 : x = 0
   · subst hx0; have hr0 : r = 0 := by omega
     subst hr0; simp
-  calc landing * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * freshAvg Finset.univ fun v => FCov k ((q, v) :: P) d)
-      = (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * (landing * freshAvg Finset.univ fun v => FCov k ((q, v) :: P) d) := by
+  calc landing * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * freshAvg Finset.univ fun v => FCov (r - 1 - k) ((q, v) :: P) d)
+      = (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * (landing * freshAvg Finset.univ fun v => FCov (r - 1 - k) ((q, v) :: P) d) := by
         rw [← mul_assoc, mul_comm landing, mul_assoc, Finset.mul_sum]
         congr 1; refine Finset.sum_congr rfl fun k _ => by ring
-    _ ≤ (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * (landing * FCov k P d + price d) :=
-        mul_le_mul_right (Finset.sum_le_sum fun k _ => mul_le_mul_right (hpt k) _) _
-    _ = landing * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov k P d) +
+    _ ≤ (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * (landing * FCov (r - 1 - k) P d + price d) :=
+        mul_le_mul_right (Finset.sum_le_sum fun k _ => mul_le_mul_right (hpt (r - 1 - k)) _) _
+    _ = landing * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov (r - 1 - k) P d) +
         (x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * price d := by
         simp_rw [mul_add]; rw [Finset.sum_add_distrib, mul_add]; congr 1
         rw [← mul_assoc, mul_comm landing, mul_assoc]; congr 1
         rw [Finset.mul_sum]; refine Finset.sum_congr rfl fun k _ => by ring
-    _ ≤ landing * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov k P d) +
+    _ ≤ landing * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov (r - 1 - k) P d) +
         (x : ℝ≥0∞)⁻¹ * ∑ _k ∈ Finset.range r, price d :=
         add_le_add le_rfl (mul_le_mul_right (Finset.sum_le_sum fun k _ =>
           mul_le_of_le_one_left' (covW_le_one x Lmax k d)) _)
-    _ = landing * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov k P d) +
+    _ = landing * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov (r - 1 - k) P d) +
         ((x : ℝ≥0∞)⁻¹ * (r : ℝ≥0∞)) * price d := by simp [mul_assoc]
-    _ ≤ landing * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov k P d) +
+    _ ≤ landing * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov (r - 1 - k) P d) +
         ((x : ℝ≥0∞)⁻¹ * (x : ℝ≥0∞)) * price d :=
         add_le_add le_rfl (mul_le_mul_left (mul_le_mul_right (by exact_mod_cast hrx) _) _)
-    _ = landing * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov k P d) + price d := by
+    _ = landing * ((x : ℝ≥0∞)⁻¹ * ∑ k ∈ Finset.range r, covW x Lmax k d * FCov (r - 1 - k) P d) + price d := by
         rw [ENNReal.inv_mul_cancel (by exact_mod_cast hx0) (ENNReal.natCast_ne_top x), one_mul]
 
 theorem gNew_monoFin {B_min : ℝ≥0∞} (hB : B_min ≠ ⊤) : MonoFin (gNew B_min) :=
@@ -959,7 +968,7 @@ theorem survival_step_unarmed_fleaf {s_cap B_min : ℝ≥0∞} {x Lmax p r : ℕ
     W_s * SBellmanU s_cap B_min p (r + 1) P d +
       ν * (covA x Lmax + (r : ℝ≥0∞) * covB d) ≤
       W_m * SBellmanU s_cap B_min (p + 1) r P d +
-        ν * hExtraRate x Lmax s_cap B_min d + ν * (covW x Lmax r d * FCov r P d) := by
+        ν * hExtraRate x Lmax s_cap B_min d + ν * (covW x Lmax r d * FCov 0 P d) := by
   set LHS_r : ℝ≥0∞ := covA x Lmax + (r : ℝ≥0∞) * covB d
   have hrx : (r : ℝ≥0∞) ≤ (x : ℝ≥0∞) := by exact_mod_cast (by omega : r ≤ x)
   by_cases hcov : CoverAny P d
@@ -969,7 +978,7 @@ theorem survival_step_unarmed_fleaf {s_cap B_min : ℝ≥0∞} {x Lmax p r : ℕ
     have hSB0 : SBellmanU s_cap B_min p (r + 1) P d = 0 := by
       unfold SBellmanU SOnlyA SDelta
       rw [ite_eq_left hcov, ite_eq_left hnear, zero_mul, zero_mul, add_zero]
-    have hFC1 : FCov r P d = 1 := by unfold FCov SCov; rw [ite_eq_left hcov, zero_mul, tsub_zero]
+    have hFC1 : FCov 0 P d = 1 := by unfold FCov SCov; rw [ite_eq_left hcov, zero_mul, tsub_zero]
     rw [hSB0, mul_zero, zero_add, hFC1, mul_one]
     have hwA_le1 : wMinOf x * probeFactor x * bellmanA 0 x (1 - price d) ≤ 1 := by
       have hw1 : wMinOf x ≤ 1 := pow_le_one' (probeFactor_le_one x hbp.hx1) _
@@ -1001,7 +1010,7 @@ theorem survival_step_unarmed_fleaf {s_cap B_min : ℝ≥0∞} {x Lmax p r : ℕ
   -- Compare `wMinOf x * probeFactor x * bellmanA 0 x (1 - price d)` against `SOnlyA (p+1) r` (since `¬CoverAny P d`)
   have hA_split : W_s * SOnlyA p (r + 1) P d +
       ν * (wMinOf x * probeFactor x * bellmanA 0 x (1 - price d)) ≤
-      W_m * SOnlyA (p + 1) r P d + ν * (covW x Lmax r d * FCov r P d) := by
+      W_m * SOnlyA (p + 1) r P d + ν * (covW x Lmax r d * FCov 0 P d) := by
     have hS1 : SOnlyA p (r + 1) P d = bellmanA p (r + 1) (1 - price d) := by
       unfold SOnlyA; rw [ite_eq_right hcov, one_mul]
     have hS0 : SOnlyA (p + 1) r P d = bellmanA (p + 1) r (1 - price d) := by
@@ -1024,7 +1033,7 @@ theorem survival_step_unarmed_fleaf {s_cap B_min : ℝ≥0∞} {x Lmax p r : ℕ
       _ = (probeFactor p * W_s) * bellmanA (p + 1) r (1 - price d) := by
           rw [nu_eq_one_div_space, tsub_add_cancel_of_le (by rw [← nu_eq_one_div_space]; exact nu_le_one), mul_one]
       _ ≤ W_m * bellmanA (p + 1) r (1 - price d) := mul_le_mul_left hWm _
-      _ ≤ W_m * bellmanA (p + 1) r (1 - price d) + ν * (covW x Lmax r d * FCov r P d) := le_self_add
+      _ ≤ W_m * bellmanA (p + 1) r (1 - price d) + ν * (covW x Lmax r d * FCov 0 P d) := le_self_add
   by_cases h3p : 3 * ν ≤ price d
   · -- When `price d ≥ 3 * ν`, `SDelta (r + 1) P d = 0` so ZERO `s_cap + 2 * deltaCap` is paid!
     have hr1_le : (2 * ((r + 1 : ℕ) : ℝ)) ≤ spaceReal := by
@@ -1048,10 +1057,10 @@ theorem survival_step_unarmed_fleaf {s_cap B_min : ℝ≥0∞} {x Lmax p r : ℕ
           add_le_add le_rfl (mul_le_mul_right hrate_split _)
       _ = (W_s * SOnlyA p (r + 1) P d + ν * (wMinOf x * probeFactor x * bellmanA 0 x (1 - price d))) +
             ν * hExtraRate x Lmax s_cap B_min d := by ring
-      _ ≤ (W_m * SOnlyA (p + 1) r P d + ν * (covW x Lmax r d * FCov r P d)) +
+      _ ≤ (W_m * SOnlyA (p + 1) r P d + ν * (covW x Lmax r d * FCov 0 P d)) +
             ν * hExtraRate x Lmax s_cap B_min d := add_le_add hA_split le_rfl
       _ ≤ W_m * (SOnlyA (p + 1) r P d + SDelta s_cap B_min r P d) +
-            ν * hExtraRate x Lmax s_cap B_min d + ν * (covW x Lmax r d * FCov r P d) := by
+            ν * hExtraRate x Lmax s_cap B_min d + ν * (covW x Lmax r d * FCov 0 P d) := by
           rw [mul_add]; exact (le_of_eq (by ring)).trans (add_le_add (add_le_add le_self_add le_rfl) le_rfl)
   · -- When `price d < 3 * ν`, bound `SDelta` step by `s_cap + 2 * deltaCap` and use branch 1 of `hExtraRate`!
     have hp_lt : price d ≤ 3 * ν := le_of_not_ge h3p
@@ -1102,11 +1111,11 @@ theorem survival_step_unarmed_fleaf {s_cap B_min : ℝ≥0∞} {x Lmax p r : ℕ
             W_m * SDelta s_cap B_min r P d := add_le_add (add_le_add le_rfl (mul_le_mul_right hrate_split _)) le_rfl
       _ = (W_s * SOnlyA p (r + 1) P d + ν * (wMinOf x * probeFactor x * bellmanA 0 x (1 - price d))) +
             W_m * SDelta s_cap B_min r P d + ν * hExtraRate x Lmax s_cap B_min d := by ring
-      _ ≤ (W_m * SOnlyA (p + 1) r P d + ν * (covW x Lmax r d * FCov r P d)) +
+      _ ≤ (W_m * SOnlyA (p + 1) r P d + ν * (covW x Lmax r d * FCov 0 P d)) +
             W_m * SDelta s_cap B_min r P d + ν * hExtraRate x Lmax s_cap B_min d :=
           add_le_add (add_le_add hA_split le_rfl) le_rfl
       _ = W_m * (SOnlyA (p + 1) r P d + SDelta s_cap B_min r P d) +
-            ν * hExtraRate x Lmax s_cap B_min d + ν * (covW x Lmax r d * FCov r P d) := by ring
+            ν * hExtraRate x Lmax s_cap B_min d + ν * (covW x Lmax r d * FCov 0 P d) := by ring
 
 /-! ### Section 3: Sign-call preservation (`CalmB`) of `coreWeightB`, `Armed`, `CoreLB`, `JointDebtBound` -/
 
@@ -3292,7 +3301,7 @@ theorem goodBellman_ordinary_cached
   set T_A1 := termP K.p data wbar s Ms L (FOnlyA (p + 1) y) Ppv d n y
   set T_U1 := termP K.p data wbar s Ms L (FBellmanU s_cap B_min (p + 1) y) Ppv d n y
   set T_Cov0 := termP K.p data wbar s Ms L (FCovW x Lmax y) Ppv d n y
-  set T_CovStep := termP K.p data wbar s Ms L (fun P' e => covW x Lmax y e * FCov y P' e) Ppv d n y
+  set T_CovStep := termP K.p data wbar s Ms L (fun P' e => covW x Lmax y e * FCov 0 P' e) Ppv d n y
   set T_Ext0 := termO K.p data wbar s Ms L (fun _ => False) (hExtraRate x Lmax s_cap B_min) d n y
   set T_gN0 := termO K.p data wbar s Ms L (fun _ => False) (gNew B_min) d n y
   set T_pr0 := termO K.p data wbar s Ms L (fun _ => False) price d n y
@@ -3300,18 +3309,18 @@ theorem goodBellman_ordinary_cached
   have hx_ne0 : (x : ℝ≥0∞) ≠ 0 := by exact_mod_cast (by omega : x ≠ 0)
   have hT_Cov_comb : (x : ℝ≥0∞) * (ν * T_Cov0) + ν * T_CovStep ≤
       (x : ℝ≥0∞) * (ν * termP K.p data wbar s Ms L (FCovW x Lmax (y + 1)) Ppv d n (y + 1)) := by
-    have hsucc_eq : termP K.p data wbar s Ms L (FCovW x Lmax (y + 1)) Ppv d n y =
-        T_Cov0 + (x : ℝ≥0∞)⁻¹ * T_CovStep := by
-      have hrew : FCovW x Lmax (y + 1) = fun P' e => FCovW x Lmax y P' e + (x : ℝ≥0∞)⁻¹ * (covW x Lmax y e * FCov y P' e) :=
-        funext fun P' => funext fun e => FCovW_succ x Lmax y P' e
-      rw [hrew, termP_add, termP_const_mul]
+    have hsucc_le : T_Cov0 + (x : ℝ≥0∞)⁻¹ * T_CovStep ≤
+        termP K.p data wbar s Ms L (FCovW x Lmax (y + 1)) Ppv d n y := by
+      rw [← termP_const_mul, ← termP_add]
+      exact termP_le_of_le s Ms L (FCovW_succ_ge x Lmax y) Ppv d n y
     calc (x : ℝ≥0∞) * (ν * T_Cov0) + ν * T_CovStep
         = (x : ℝ≥0∞) * (ν * (T_Cov0 + (x : ℝ≥0∞)⁻¹ * T_CovStep)) := by
             rw [mul_add, mul_add]
             congr 1
             rw [mul_comm (x : ℝ≥0∞) (ν * _), mul_assoc ν, mul_comm ((x : ℝ≥0∞)⁻¹ * T_CovStep),
               ← mul_assoc (x : ℝ≥0∞), ENNReal.mul_inv_cancel hx_ne0 (ENNReal.natCast_ne_top x), one_mul]
-      _ = (x : ℝ≥0∞) * (ν * termP K.p data wbar s Ms L (FCovW x Lmax (y + 1)) Ppv d n y) := by rw [← hsucc_eq]
+      _ ≤ (x : ℝ≥0∞) * (ν * termP K.p data wbar s Ms L (FCovW x Lmax (y + 1)) Ppv d n y) :=
+          mul_le_mul_right (mul_le_mul_right hsucc_le _) _
       _ ≤ (x : ℝ≥0∞) * (ν * termP K.p data wbar s Ms L (FCovW x Lmax (y + 1)) Ppv d n (y + 1)) :=
           mul_le_mul_right (mul_le_mul_right (termP_mono_k hw (FCovW_monoP x Lmax (y + 1) hy1x) s Ms L Ppv d n (Nat.le_succ y)) _) _
   have hT_Ext_le : T_Ext0 ≤ termO K.p data wbar s Ms L (fun _ => False) (hExtraRate x Lmax s_cap B_min) d n (y + 1) :=
@@ -3491,7 +3500,7 @@ theorem goodBellman_ordinary_cached
             Ws * SBellmanU s_cap B_min p (y + 1) P' e +
               ν * (covA x Lmax + (y : ℝ≥0∞) * covB e) ≤
             Wm * SBellmanU s_cap B_min (p + 1) y P' e +
-              ν * hExtraRate x Lmax s_cap B_min e + ν * (covW x Lmax y e * FCov y P' e) := fun P' e =>
+              ν * hExtraRate x Lmax s_cap B_min e + ν * (covW x Lmax y e * FCov 0 P' e) := fun P' e =>
           survival_step_unarmed_fleaf hbp hB.hpy (coreWeightB_le_one K s F_arm (y + 1)) hWs_ge_min hWm_ge P' e
         rw [← hE_split, hWu_eq_Wm, ← mul_add, ← termP_add]
         change Ws * termP K.p data wbar s Ms L (SBellmanU s_cap B_min p (y + 1)) Ppv d n (y + 1) +
@@ -3511,7 +3520,7 @@ theorem goodBellman_ordinary_cached
               rw [termP_add (F := fun P' e => Ws * SBellmanU s_cap B_min p (y + 1) P' e),
                 termP_const_mul, termP_const_mul]; ring
           _ ≤ termP K.p data wbar s Ms L (fun P' e => Wm * SBellmanU s_cap B_min (p + 1) y P' e +
-                ν * hExtraRate x Lmax s_cap B_min e + ν * (covW x Lmax y e * FCov y P' e)) Ppv d n y +
+                ν * hExtraRate x Lmax s_cap B_min e + ν * (covW x Lmax y e * FCov 0 P' e)) Ppv d n y +
               ν * failCoefU x * failMass Fail :=
               add_le_add (termP_le_of_le s Ms L hpt_fleaf Ppv d n y) le_rfl
           _ = Wm * termP K.p data wbar s Ms L (SBellmanU s_cap B_min (p + 1) y) Ppv d n y +

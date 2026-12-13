@@ -55,7 +55,7 @@ The build also runs `AxiomsCheck.lean` (the theorems, and every module `leanSphi
 are stated with are the ones written there) and the known answers of `Tests/`.
 
 `python3 scripts/certificates.py regen` regenerates every certificate file in `Proof/Certificates/H30/`
-(`B30` at 33,935,679 signatures, `B20` at 129,725 signatures including its tail heavy cover) and
+(`B30` at 33,965,736 signatures, `B20` at 130,642 signatures including its tail heavy cover) and
 `Proof/LifetimesH30.lean`, byte for byte, overwriting only the files it writes (requires Python 3.12 or later
 and `numpy`; accepts `[ROOT]` and `--jobs N`).
 
