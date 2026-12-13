@@ -252,17 +252,15 @@ repeats some queries (fixed; design note §7, item 8).
 2. **The bound on honest rounds is too crude for the bound the proof aims at** (§7.7 (c); worked
    out in `OPEN-DECISIONS.md` §1). Every bad fraction is counted against a bound `R` on the number
    of honest hash rounds, `R = 2^88` under the parameter limits Lean allows, so it is about
-   `R · 2^-λ`. In the bound as proved this appears twice. Once additively, as a floor on the
-   forging probability, which is the right shape but too large with this `R`. And once for every
-   oracle call of the game, inside the hybrid's square root, where it contributes about
-   `calls · √(R · 2^-λ)` in amplitude (`calls` being the total number of oracle calls, which grows
-   like `queries`): `calls · 2^-27` at `λ = 144`, far above the `2^(-λ/2) = 2^-72` scale of the
-   bound in §1. The per-call charge looks like an artifact: the hybrid needs the head weights only
-   at coins that already satisfy the failing condition, and one step drops that restriction. If
-   keeping it works, the per-call term becomes the expected Grover-type
-   `≈ 6.3 · calls · 2^(-λ/2)`, and what remains is the floor, which a count of `R` at the actual parameters makes
-   small (roughly `2^-100` or below). Neither step is done yet; the first should be tried before
-   more is built on the hybrid.
+   `R · 2^-λ`. It appears additively, as a floor on the forging probability, which is the right
+   shape but too large with this `R`. Until 2026-12-14 it also appeared once for every oracle call
+   of the game, inside the hybrid's square root, where it contributed about
+   `calls · 2^-27` in amplitude at `λ = 144`. That charge was an artifact and is removed: the
+   hybrid now sums the head weights only over coins satisfying the non-head condition, and its
+   per-call term is the expected Grover-type `≈ 6.3 · calls · 2^(-λ/2)` (`calls` being the total
+   number of oracle calls, which grows like `queries`). What remains is the floor, which a count
+   of `R` at the actual parameters should make small (roughly `2^-100` or below); that count is
+   not done yet.
 3. **Worst-case versus expected search cost** (`C_floor`). This decides whether the bound has a floor
    for attackers that make few queries.
 4. **Moving to `λ = 160`.** The Lean development is not written for a general `λ`: the parameter

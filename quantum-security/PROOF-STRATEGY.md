@@ -385,14 +385,15 @@ the honest tables and the coins reads (`rpow_inv_two_avg_gameLaw_le_counted`,
         + 2^-55                       (not separated)
         + 2^1177 · 2^(-575 (K + 1))   (bad honest fibres; about 2^-548 at K = 2)
         + 2^-56                       (failing the non-head condition) )
-     + 2 √( N² · ((K + 1) · 2^-422  +  2^-55  +  2^-256) ),
+     + 2 √( N² · ((K + 1) · 2^-422  +  10 · 2^-144  +  2^-256) ),
 ```
 
 with numbers at `λ = 144`. The first average is at most the fraction of coins that are not clean
 with distinct indices, since a probability is at most one; that fraction is the part not yet
-counted. In the last term, `(K + 1) · 2^-422` is the source rate, `2^-55` the
-payload-keyed heads (the head rate `10 · 2^-144` plus a per-call charge of the non-head fraction,
-`R · 2^-144`), and `2^-256` the seed-keyed heads. The **ideal game** is the hardwired game run
+counted. In the last term, `(K + 1) · 2^-422` is the source rate, `10 · 2^-144` the
+payload-keyed heads (the head rate), and `2^-256` the seed-keyed heads. The head weights are
+summed only over coins that satisfy the non-head condition, so the non-head fraction is charged
+once, additively, and not per call (`OPEN-DECISIONS.md` §1.3). The **ideal game** is the hardwired game run
 with the ideal data against the purified programmed runtime; its forging probability is the
 **ideal law** (`idealLaw`). What remains is to count the "not clean" fraction and to bound the
 ideal law (§8).
@@ -402,10 +403,11 @@ ideal law (§8).
 Every bad fraction above is a union over the honest rounds, so it carries `R = honestRoundBound`,
 the number of Keccak-f rounds of key generation plus the signer's calls at every landed index.
 Lean bounds it uniformly over every parameter set the class `Params` admits (heights up to 34,
-six layers), which gives `R ≤ 2^88`. At the actual parameters it is far smaller. Where `R`
-enters the per-call term (the `R · 2^-144` inside `2^-55`) it is too large for the bound the
-proof aims at; `OPEN-DECISIONS.md` §1 explains why that charge is probably an artifact of one
-proof step and how to remove it.
+six layers), which gives `R ≤ 2^88`. At the actual parameters it is far smaller. `R` enters
+only the additive bad fractions, as a floor on the forging probability (`2^-56` and the `2^-55`
+of separation with this `R`); it used to enter the per-call term too, until that charge was
+removed as an artifact of one proof step (`OPEN-DECISIONS.md` §1.3). Counting `R` at the actual
+parameters is open (`OPEN-DECISIONS.md` §1.4).
 
 ## 7. All the fibres, side by side
 
