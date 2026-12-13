@@ -237,6 +237,8 @@ repeats some queries (fixed; design note §7, item 8).
 
 ## 5. Open decisions and risks
 
+`OPEN-DECISIONS.md` explains the open decisions in more detail.
+
 1. **How to state the idealized win** (design note §7.7 (e)). In G4 the hidden honest values are
    coins the attacker's database does not determine, so the classical classification cannot be
    applied to the database alone. A proposal exists: apply it to the database combined with the
@@ -244,17 +246,20 @@ repeats some queries (fixed; design note §7, item 8).
    that verifying the forgery evaluates a hash whose input contains a value the attacker was never
    shown. It is not decided, and it needs one new general lemma. This blocks the classification and
    event steps.
-2. **The bound on honest rounds is too crude for the bound the proof aims at** (§7.7 (c)). Every bad
-   fraction is counted against a bound `R` on the number of honest hash rounds, `R = 2^88` under the
-   parameter limits Lean allows. This makes the largest counted term of the hiding step about
-   `R · 2^-λ` per call, which sits inside a square root multiplied by the square of `calls`, the
-   total number of oracle calls in the game: the attacker's (six table calls per evaluation of the
-   permutation), the signer's reads and the program calls, so `calls` grows like `queries`. Its
-   contribution is about `calls · √(R · 2^-λ)` in amplitude: at `λ = 144`, `calls · 2^-27`, far
-   above the `2^(-λ/2) = 2^-72` scale of the bound in §1. Raising `λ` to 160 helps by 8 bits and a
-   count of the real parameters' rounds helps further, but neither obviously closes the gap. Whether
-   the route needs to charge these events differently should be settled before building further on
-   it.
+2. **The bound on honest rounds is too crude for the bound the proof aims at** (§7.7 (c); worked
+   out in `OPEN-DECISIONS.md` §1). Every bad fraction is counted against a bound `R` on the number
+   of honest hash rounds, `R = 2^88` under the parameter limits Lean allows, so it is about
+   `R · 2^-λ`. In the bound as proved this appears twice. Once additively, as a floor on the
+   forging probability, which is the right shape but too large with this `R`. And once for every
+   oracle call of the game, inside the hybrid's square root, where it contributes about
+   `calls · √(R · 2^-λ)` in amplitude (`calls` being the total number of oracle calls, which grows
+   like `queries`): `calls · 2^-27` at `λ = 144`, far above the `2^(-λ/2) = 2^-72` scale of the
+   bound in §1. The per-call charge looks like an artifact: the hybrid needs the head weights only
+   at coins that already satisfy the failing condition, and one step drops that restriction. If
+   keeping it works, the per-call term becomes the expected Grover-type
+   `≈ 6.3 · calls · 2^(-λ/2)`, and what remains is the floor, which a count of `R` at the actual parameters makes
+   small (roughly `2^-100` or below). Neither step is done yet; the first should be tried before
+   more is built on the hybrid.
 3. **Worst-case versus expected search cost** (`C_floor`). This decides whether the bound has a floor
    for attackers that make few queries.
 4. **Moving to `λ = 160`.** The Lean development is not written for a general `λ`: the parameter
