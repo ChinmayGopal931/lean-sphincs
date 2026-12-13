@@ -2,7 +2,9 @@
 
 This is the short version of `qrpm-design.md`, written to be read before it. It says what the proof
 is meant to show, how it gets there, where the cost in the bound comes from, and how far the Lean
-development is. Lean names appear only in §0 and in the map in §6. The dated history of what was
+development is. Lean names appear only in §0 and in the map in §6. `PROOF-STRATEGY.md` is the
+next level of detail: how the costly step works, with the development's vocabulary (coins,
+fibres, labels, sources, heads, …) explained and a glossary. The dated history of what was
 written, found and decided is in `qrpm-log.md`.
 
 The route follows an earlier quantum proof written for an exploratory leanSPHINCS parameter set
