@@ -4,7 +4,7 @@ Used by `scripts/certificates.py` for:
   1. Pure-IEEE-754 elementary functions (`fexp`, `fexpm1`, `flog`, `flog1p`, `flog2`, `flgamma`, `fpow2`,
      `fpowi`, `two`, `nelder_mead`), which rely only on `+`, `-`, `*`, `/`, `floor`, `frexp`, and `ldexp` so
      parameter selection is identical across platforms.
-  2. The single heavy cover (`[qCut + 1, 2^159]`) that closes the top half-octave of `b = 20` (`N = 126,300`)
+  2. The single heavy cover (`[qCut + 1, 2^159]`) that closes the top half-octave of `b = 20` (`N = 129,725`)
      in `Proof/Certificates/H30/B20/HeavyCoverData.lean` and `HeavyCover.lean`.
 
 Dependencies: Python 3.12+ and numpy (numpy is used only in `fexp_np` / `flog_np` inside `JModel`).

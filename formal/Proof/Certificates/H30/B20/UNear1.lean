@@ -10,9 +10,10 @@ set_option maxRecDepth 1000000
 set_option maxHeartbeats 0
 set_option Elab.async false
 
-theorem nearTabs_h30_b20_1_c0 : checkHingeCells 160 30 20 17 10 1 envExc_h30_b20 (nearTabs_h30_b20_1.getD 0 ⟨0, []⟩) 0 20 = true := by decide +kernel
-theorem nearTabs_h30_b20_1_ok : nearTabs_h30_b20_1.all (checkHingeTable 160 30 20 17 10 1 envExc_h30_b20) = true :=
-  hingeTables_one_of_cells 20 (by decide +kernel) (by decide +kernel) (by decide +kernel)
-    nearTabs_h30_b20_1_c0
+theorem nearTabs_h30_b20_1_c0 : checkHingeCells 160 30 20 17 10 0 envExc_h30_b20 (nearTabs_h30_b20_1.getD 0 ⟨0, []⟩) 0 12 = true := by decide +kernel
+theorem nearTabs_h30_b20_1_c1 : checkHingeCells 160 30 20 17 10 0 envExc_h30_b20 (nearTabs_h30_b20_1.getD 0 ⟨0, []⟩) 12 13 = true := by decide +kernel
+theorem nearTabs_h30_b20_1_ok : nearTabs_h30_b20_1.all (checkHingeTable 160 30 20 17 10 0 envExc_h30_b20) = true :=
+  hingeTables_one_of_cells 25 (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    (checkHingeCells_append nearTabs_h30_b20_1_c0 nearTabs_h30_b20_1_c1)
 
 end leanSphincs.Security.Unified

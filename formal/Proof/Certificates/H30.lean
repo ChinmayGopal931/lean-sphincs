@@ -11,9 +11,9 @@ and those of the final verification.
 
 Each kept subtree is proved by the unified Monotone-Poissonization + Cell-Thinning + Bellman checker
 (`checkUnifiedCert`, `Checkers/Unified.lean`):
-- `H30/B30.lean` (`r = 30`, 32,050,000 signatures) covers the full budget range `1 ≤ x < 2^159` in a
-  single unified certificate (`UCheck`, importing `UData`, `UEnv`, `UNear*`, `UP1_*`, `UExc*`, `UCands*`,
-  `UIvs*`).
-- `H30/B20.lean` (`r = 20`, 126,300 signatures) covers `1 ≤ x ≤ qCut` (`qCut ≈ 0.99 · 2^158`) in its unified
+- `H30/B30.lean` (`r = 30`, 33,935,679 signatures) covers the full budget range `1 ≤ x < 2^159` in a
+  single unified certificate (`UCheck`, importing `UData`, `UEnv`, `UCov`, `UNear*`, `UP1_*`, `UExc*`,
+  `UCands*`, `UIvs*`).
+- `H30/B20.lean` (`r = 20`, 129,725 signatures) covers `1 ≤ x ≤ qCut` (`qCut ≈ 0.99 · 2^158`) in its unified
   certificate (`UCheck`) and closes `[qCut + 1, 2^159]` with one heavy cover (`HeavyCoverData`,
   `HeavyCover`, checked with cushion `K = 1`). -/

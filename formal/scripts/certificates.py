@@ -35,21 +35,15 @@ every certificate.
 
 How the limits are searched (and what fails just above them)
 ------------------------------------------------------------
-The limits are searched per kept subtree `b` (`subtreeHeight`, 30 for automated users and 20 for standard
-users) by sweeping `N` with `probe` at fixed Poissonization margins `(d_exc, d_del)` and cell cutoff
-`min_pcell = 1e-7`, keeping the largest round `N` whose intervals all satisfy the Bellman / linear-survival
-inequality (`margin <= 0`, i.e., `loss - delta_lb + exc + cov + h + gNew + p2 <= 1`):
+`PROFILES` pins two sufficient bounds. The generator uses separate tails for excess and delta,
+a 32-fold binomial tilt, and adaptive subdivision near the binding budgets. The corresponding
+next-integer probes are:
 
-  * `b = 30` (`automated`, 10,000-signature grid, `qCut = 2^159 - 1`, `d_exc = 3.2`, `d_del = 3.8`):
-      - `N = 32,050,000` passes all intervals (`worst_margin = -0.000010`), covering `1 .. 2^159 - 1`
-        with no heavy cover needed (`det_bitsUnifiedFull`).
-      - Just above at `N = 32,060,000`, the Bellman intervals fail (`worst_margin = +0.000053`).
+    python3 scripts/certificates.py probe 20 129726 361721655239398469010226459513012779533283098624 2.55 2.70 2e-8
+    python3 scripts/certificates.py probe 30 33935680 730750818665451459101842416358141509827966271487 3.10 3.15 2e-8
 
-  * `b = 20` (`standard`, 100-signature grid, `qCut = 361721655239398469010226459513012779533283098624 ≈ 0.99 · 2^158`,
-    `d_exc = 2.5`, `d_del = 3.1`):
-      - `N = 126,300` passes all unified intervals (`worst_margin = -0.000005`) and the single tail heavy cover
-        on `[qCut + 1, 2^159]` (`det_bitsUnified`).
-      - Just above at `N = 126,400`, the Bellman intervals fail (`worst_margin = +0.000088`).
+A failed probe rules out only that search result, not another partition, another certificate
+or a stronger proof. In particular it does not constitute an attack.
 """
 
 import math
@@ -58,6 +52,7 @@ import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
+from functools import cache
 
 assert sys.version_info >= (3, 12)      # builtin sum on floats uses Neumaier summation
 
@@ -82,11 +77,11 @@ from heavy_cover import (
 # interval declarations per module (`emit_unified_lean`).
 HINGE_PARTS_CELLS = 21
 IV_PER_DECL = 4
-IV_DECLS_PER_MODULE = 2
+IV_DECLS_PER_MODULE = 8
 
 PROFILES = (
-    (30, 32050000, (1 << 159) - 1, 3.2, 3.8, 1e-7, False),
-    (20, 126300, 361721655239398469010226459513012779533283098624, 2.5, 3.1, 1e-7, True),
+    (30, 33935679, (1 << 159) - 1, 3.10, 3.15, 2e-8, False),
+    (20, 129725, 361721655239398469010226459513012779533283098624, 2.55, 2.70, 2e-8, True),
 )
 
 # ---- Scheme constants (leanSPHINCS H=30) ----
@@ -251,12 +246,35 @@ for _n in [5, 6, 7, 8]:
                         float(Fraction(rem0, den_int)))
 
 
+def n4_of(c):
+    return 0 if c[0] is None else c[0]
+
+def sm_cut(c):
+    return 4 if c[0] is not None else 5
+
+def env_pSmHi(env, c):
+    return env['pSm3Hi'] if c[0] is not None else env['pSmHi']
+
+def env_pSmLo(env, c):
+    return env['pSm3Lo'] if c[0] is not None else env['pSmLo']
+
 def cell_sum(c):
-    return c[0] + c[1] + c[2] + c[3]
+    return n4_of(c) + c[1] + c[2] + c[3] + c[4]
 
 def cell_count(M, c):
-    return (math.comb(M, c[0]) * math.comb(M - c[0], c[1]) *
-            math.comb(M - c[0] - c[1], c[2]) * math.comb(M - c[0] - c[1] - c[2], c[3]))
+    n4 = n4_of(c)
+    return (math.comb(M, n4) * math.comb(M - n4, c[1]) * math.comb(M - n4 - c[1], c[2]) *
+            math.comb(M - n4 - c[1] - c[2], c[3]) * math.comb(M - n4 - c[1] - c[2] - c[3], c[4]))
+
+def cell_disjoint(c1, c2):
+    return c1[1:] != c2[1:] or (c1[0] is not None and c2[0] is not None and c1[0] != c2[0])
+
+def check_cells_disjoint(cells):
+    for i in range(len(cells)):
+        for j in range(i + 1, len(cells)):
+            if not cell_disjoint(cells[i], cells[j]):
+                return False
+    return True
 
 def scan_mb(b):
     return 1 << (H - b)
@@ -269,15 +287,21 @@ def lmax_b(b, q):
 # ---- Exact rational checker functions ----
 
 def cell_mean_hi_q(b, var, env, c):
-    sm = sum((env['pW'][n] / env['pSmLo']) * VAR_M1_HI[var][n] for n in range(5))
-    return (c[0] * VAR_M1_HI[var][5] + c[1] * VAR_M1_HI[var][6] +
-            c[2] * VAR_M1_HI[var][7] + c[3] * VAR_M1_HI[var][8] +
+    Ksm = sm_cut(c)
+    pLo = env_pSmLo(env, c)
+    sm = sum((env['pW'][n] / pLo) * VAR_M1_HI[var][n] for n in range(Ksm))
+    return (n4_of(c) * VAR_M1_HI[var][4] +
+            c[1] * VAR_M1_HI[var][5] + c[2] * VAR_M1_HI[var][6] +
+            c[3] * VAR_M1_HI[var][7] + c[4] * VAR_M1_HI[var][8] +
             ((1 << b) - cell_sum(c)) * sm)
 
 def cell_mean_lo_q(b, var, env, c):
-    sm = sum((env['pWLo'][n] / env['pSmHi']) * VAR_M1_LO[var][n] for n in range(5))
-    return (c[0] * VAR_M1_LO[var][5] + c[1] * VAR_M1_LO[var][6] +
-            c[2] * VAR_M1_LO[var][7] + c[3] * VAR_M1_LO[var][8] +
+    Ksm = sm_cut(c)
+    pHi = env_pSmHi(env, c)
+    sm = sum((env['pWLo'][n] / pHi) * VAR_M1_LO[var][n] for n in range(Ksm))
+    return (n4_of(c) * VAR_M1_LO[var][4] +
+            c[1] * VAR_M1_LO[var][5] + c[2] * VAR_M1_LO[var][6] +
+            c[3] * VAR_M1_LO[var][7] + c[4] * VAR_M1_LO[var][8] +
             ((1 << b) - cell_sum(c)) * sm)
 
 def check_pois_env_q(b, N, env):
@@ -312,16 +336,20 @@ def check_pois_env_q(b, N, env):
     if not (sum(pW[:5]) <= env['pSmHi'] and env['pSmLo'] <= sum(pWLo[:5]) and
             env['pSmLo'] > 0 and env['pSmHi'] <= 1):
         return False, "pSm"
+    if not (sum(pW[:4]) <= env['pSm3Hi'] and env['pSm3Lo'] <= sum(pWLo[:4]) and
+            env['pSm3Lo'] > 0 and env['pSm3Hi'] <= 1):
+        return False, "pSm3"
     cells = env['cells']; cellP = env['cellP']; cellPLo = env['cellPLo']
-    if len(set(cells)) != len(cells) or len(cellP) != len(cells) or len(cellPLo) != len(cells):
-        return False, "cells len/dup"
+    if not check_cells_disjoint(cells) or len(cellP) != len(cells) or len(cellPLo) != len(cells):
+        return False, "cells len/disj"
     for i, c in enumerate(cells):
         cs = cell_sum(c)
         if cs > M or cellPLo[i] < 0:
             return False, f"cell[{i}] basic"
+        n4 = n4_of(c)
         cnt = Fraction(cell_count(M, c))
-        pHi = cnt * (pW[5] ** c[0]) * (pW[6] ** c[1]) * (pW[7] ** c[2]) * (pW[8] ** c[3]) * pow_up_q(128, env['pSmHi'], M - cs)
-        pLo = cnt * (pWLo[5] ** c[0]) * (pWLo[6] ** c[1]) * (pWLo[7] ** c[2]) * (pWLo[8] ** c[3]) * pow_lo_q(128, env['pSmLo'], M - cs)
+        pHi = cnt * (pW[4] ** n4) * (pW[5] ** c[1]) * (pW[6] ** c[2]) * (pW[7] ** c[3]) * (pW[8] ** c[4]) * pow_up_q(128, env_pSmHi(env, c), M - cs)
+        pLo = cnt * (pWLo[4] ** n4) * (pWLo[5] ** c[1]) * (pWLo[6] ** c[2]) * (pWLo[7] ** c[3]) * (pWLo[8] ** c[4]) * pow_lo_q(128, env_pSmLo(env, c), M - cs)
         if not (cellPLo[i] <= pLo and pHi <= cellP[i]):
             return False, f"cell[{i}] pLo/pHi"
     if not (env['restProb'] >= 0 and 1 - sum(cellPLo) <= env['restProb']):
@@ -345,7 +373,7 @@ def quad_pos_excess_q(var, n, sM, t):
     if n == 0:
         return Fraction(0)
     ym = VAR_MAX_Q[var][n]
-    e = exp_up(t * ym, sM, 64)
+    e = exp_up(t * ym, sM, 128)
     a2 = (e - 1 - t * ym) / (ym * ym)
     return rup(t * VAR_M1_HI[var][n] + a2 * VAR_M2_HI[var][n], 64)
 
@@ -368,6 +396,8 @@ def classlaw_neg_mgf_q(n, jE, t):
 
 def check_chernoff_q(b, var, env, c, thr, is_hinge, ch):
     M = 1 << b
+    n4 = n4_of(c)
+    Ksm = sm_cut(c)
     if ch['val'] < 0:
         return False
     mode = ch['mode']
@@ -380,7 +410,7 @@ def check_chernoff_q(b, var, env, c, thr, is_hinge, ch):
             return False
         if any(t * VAR_MAX_Q[var][n] >= lim for n in range(5)):
             return False
-        for n, cnt in [(5, c[0]), (6, c[1]), (7, c[2]), (8, c[3])]:
+        for n, cnt in [(5, c[1]), (6, c[2]), (7, c[3]), (8, c[4])]:
             if cnt > 0:
                 if var == 0:
                     if t * Fraction(law_y(n, 0, 0)) * SC_LAW_Q >= lim:
@@ -388,19 +418,25 @@ def check_chernoff_q(b, var, env, c, thr, is_hinge, ch):
                 else:
                     if t * VAR_MAX_Q[var][n] >= lim:
                         return False
-        smEx = sum((env['pW'][n] / env['pSmLo']) * quad_pos_excess_q(var, n, sM, t) for n in range(5))
+        pLo = env_pSmLo(env, c)
+        smEx = sum((env['pW'][n] / pLo) * quad_pos_excess_q(var, n, sM, t) for n in range(Ksm))
         if not (ch['mSm'] >= 0 and 1 + smEx <= ch['mSm']):
             return False
+        if n4 > 0:
+            b4 = 1 + quad_pos_excess_q(var, 4, sM, t)
+            if not (ch['m4'] >= 0 and b4 <= ch['m4']):
+                return False
         ms = [ch['m6'], ch['m7'], ch['m8'], ch['m9']]
-        for idx, (n, cnt) in enumerate([(5, c[0]), (6, c[1]), (7, c[2]), (8, c[3])]):
+        for idx, (n, cnt) in enumerate([(5, c[1]), (6, c[2]), (7, c[3]), (8, c[4])]):
             if cnt > 0:
                 bn = classlaw_pos_mgf_q(n, sM, t) if var == 0 else (1 + quad_pos_excess_q(var, n, sM, t))
                 if not (ms[idx] >= 0 and bn <= ms[idx]):
                     return False
-        mgf = ((1 if c[0] == 0 else ms[0] ** c[0]) *
-               (1 if c[1] == 0 else ms[1] ** c[1]) *
-               (1 if c[2] == 0 else ms[2] ** c[2]) *
-               (1 if c[3] == 0 else ms[3] ** c[3]) *
+        mgf = ((1 if n4 == 0 else pow_up_q(64, ch['m4'], n4)) *
+               (1 if c[1] == 0 else ms[0] ** c[1]) *
+               (1 if c[2] == 0 else ms[1] ** c[2]) *
+               (1 if c[3] == 0 else ms[2] ** c[3]) *
+               (1 if c[4] == 0 else ms[3] ** c[4]) *
                pow_up_q(64, ch['mSm'], M - cell_sum(c)))
         if is_hinge:
             return mgf <= ch['val'] * t * exp_low(t * thr + 1, jE, 64)
@@ -410,19 +446,25 @@ def check_chernoff_q(b, var, env, c, thr, is_hinge, ch):
         t = ch['t']; sM = ch['sM']; jE = ch['jE']
         if not (t > 0 and thr >= 0):
             return False
-        smDef = sum((env['pWLo'][n] / env['pSmHi']) * quad_neg_deficit_q(var, n, t) for n in range(5))
+        pHi = env_pSmHi(env, c)
+        smDef = sum((env['pWLo'][n] / pHi) * quad_neg_deficit_q(var, n, t) for n in range(Ksm))
         if not (ch['mSm'] >= 0 and 1 - smDef <= ch['mSm']):
             return False
+        if n4 > 0:
+            b4 = 1 - quad_neg_deficit_q(var, 4, t)
+            if not (ch['m4'] >= 0 and b4 <= ch['m4']):
+                return False
         ms = [ch['m6'], ch['m7'], ch['m8'], ch['m9']]
-        for idx, (n, cnt) in enumerate([(5, c[0]), (6, c[1]), (7, c[2]), (8, c[3])]):
+        for idx, (n, cnt) in enumerate([(5, c[1]), (6, c[2]), (7, c[3]), (8, c[4])]):
             if cnt > 0:
                 bn = classlaw_neg_mgf_q(n, jE, t) if var == 0 else (1 - quad_neg_deficit_q(var, n, t))
                 if not (ms[idx] >= 0 and bn <= ms[idx]):
                     return False
-        mgf = ((1 if c[0] == 0 else ms[0] ** c[0]) *
-               (1 if c[1] == 0 else ms[1] ** c[1]) *
-               (1 if c[2] == 0 else ms[2] ** c[2]) *
-               (1 if c[3] == 0 else ms[3] ** c[3]) *
+        mgf = ((1 if n4 == 0 else pow_up_q(64, ch['m4'], n4)) *
+               (1 if c[1] == 0 else ms[0] ** c[1]) *
+               (1 if c[2] == 0 else ms[1] ** c[2]) *
+               (1 if c[3] == 0 else ms[2] ** c[3]) *
+               (1 if c[4] == 0 else ms[3] ** c[4]) *
                pow_up_q(64, ch['mSm'], M - cell_sum(c)))
         meanHi = cell_mean_hi_q(b, var, env, c)
         if not (ch['negVal'] >= 0 and t * thr < Fraction(1 << sM)):
@@ -437,24 +479,29 @@ def check_delta_cand_q(b, envD, dc):
     if dc['cellIdx'] >= len(envD['cells']):
         return False
     c = envD['cells'][dc['cellIdx']]
-    wLo = 2 - dc['pLo']
-    pZ1 = cell_mean_hi_q(b, 2, envD, c) / S_Q
-    if not (dc['pLo'] >= 0 and wLo > 0 and NB * wLo <= dc['z0'] and dc['z0'] > 0 and
-            Fraction(1, 1 << 100) <= dc['rEff'] <= 1 and dc['m0'] > 0 and
-            dc['m0'] == wLo / dc['z0'] and dc['rEff'] / dc['m0'] <= S_Q and dc['mNet'] >= 0):
+    if not (Fraction(1, 1 << 100) <= dc['rEff'] <= 1 and
+            Fraction(K + 1) * (2 - dc['rEff']) <= NB * dc['rEff'] and
+            Fraction(K + 1) * 2 <= S_Q and
+            NB * dc['rEff'] <= S_Q):
         return False
-    if not check_chernoff_q(b, 0, envD, c, dc['pLo'], True, dc['eP']):
-        return False
-    if not check_chernoff_q(b, 2, envD, c, dc['z0'], True, dc['eZ']):
-        return False
-    if not check_chernoff_q(b, 0, envD, c, 2 - dc['rEff'], False, dc['pCut']):
-        return False
-    rhs = ((wLo - dc['eP']['val']) / dc['z0'] -
-           (wLo / (dc['z0'] * dc['z0'])) * dc['eZ']['val'] -
-           dc['m0'] * (dc['pCut']['val'] + pZ1))
-    return dc['mNet'] <= rhs
+    return check_chernoff_q(b, 0, envD, c, 2 - dc['rEff'], False, dc['pCut'])
 
-def check_interval_q(b, N, envE, envD, excTabs, nearTabs, p1Tabs, deltaCands, iv):
+def staircase_val_q(uHi1: Fraction, jDel: int, deltaCands, choices):
+    prev = Fraction(0)
+    acc = Fraction(0)
+    for j in choices:
+        dc = deltaCands[j]
+        expF = 1 - Fraction(1) / exp_low(uHi1 * (NB * dc['rEff']), jDel, 64)
+        if prev <= expF:
+            step = expF - prev
+            prev = expF
+        else:
+            step = Fraction(0)
+        keep = (1 - dc['pCut']['val']) if dc['pCut']['val'] <= 1 else Fraction(0)
+        acc += step * keep
+    return acc
+
+def check_interval_q(b, N, envE, envD, excTabs, nearTabs, p1Tabs, covCerts, deltaCands, iv):
     uLo = Fraction(iv['xLo'], S_INT)
     uHi = Fraction(iv['xHi'], S_INT)
     Msc = scan_mb(b)
@@ -462,8 +509,9 @@ def check_interval_q(b, N, envE, envD, excTabs, nearTabs, p1Tabs, deltaCands, iv
     denHi = S_Q - Fraction(iv['xHi'] + (1 << 32) + (Msc - 1) * lmaxHi)
     lwHi = Fraction(2 * Msc - 1) / (Fraction(Msc) * denHi)
     xlw = Fraction(iv['xHi']) * lwHi
-    binE = exp_up(xlw, 4, 64) / Fraction(1 << (envE['kMax'] + 1))
-    binD = exp_up(xlw, 4, 64) / Fraction(1 << (envD['kMax'] + 1))
+    tilted = exp_up(31 * xlw, 12)
+    binE = tilted / 32 ** (envE['kMax'] + 1)
+    binD = tilted / 32 ** (envD['kMax'] + 1)
     excTab = excTabs[iv['excIdx']]
     bStar = excTab['thr']
     cStar = bStar / (1 - bStar / S_Q) - 1
@@ -477,19 +525,20 @@ def check_interval_q(b, N, envE, envD, excTabs, nearTabs, p1Tabs, deltaCands, iv
         a0 = h / (S_Q - bStar)
         lin = Fraction(iv['xLo']) * a0
         arg = Fraction(iv['xLo']) * a0 / (1 - a0)
-        expB = (1 - Fraction(1) / exp_up(arg, 4, 64)) if arg < 16 else Fraction(1)
+        expB = (1 - Fraction(1) / exp_up(arg, 12)) if arg < 16 else Fraction(1)
         excCells += p * (lin if lin <= expB else expB)
     excRest = min(bLoUb * envE['restProb'], uLo * envE['restP'])
     excRat = ((bLoUb * excCells + excRest) / (1 - envE['tail']) + binE) / (2 * uLo)
     lossRat = (1 - iv['bLo']) / (2 * uLo)
     meanP_mul = envE['meanPTot'] / (1 - envE['tail']) + S_Q * binE
-    meanC_mul = envE['meanCTot'] / (1 - envE['tail']) + K * S_Q * binE
-    gNewRat = (lwHi / 2) * (meanP_mul + meanC_mul * (iv['bHi'] / NB if iv['useBellman'] else 0))
+    gNewRat = (lwHi / 2) * (meanP_mul * (1 + (Fraction(K + 1) * (iv['bHi'] / NB) if iv['useBellman'] else 0)))
     price2Rat = (uHi * lwHi / 2) * meanP_mul
     pfLo = 1 - Fraction(1) / (S_Q - Fraction(iv['xHi']))
     wMinArg = Fraction(2 * iv['xHi']) / (S_Q - Fraction(iv['xHi']) - 1)
     wMinLo = Fraction(1) / exp_up(wMinArg, 4, 64)
-    l0 = Fraction(N, 1 << b) + Fraction(2 * iv['xHi'] + (Msc - 1) * lmaxHi, S_INT) + uHi
+    covAQ = Fraction(N, 1 << b) + Fraction(iv['xHi'] + (Msc - 1) * lmaxHi, S_INT)
+    c1Q = Fraction(2) - Fraction(1, 1 << (H - b))
+    l1Q = covAQ + uHi * c1Q
     bLo_ok = (iv['bLo'] <= (1 - uLo) * (1 - uLo)) or (
         Fraction(iv['xLo']) / (S_Q - 1) < 16 and iv['bLo'] * exp_up(Fraction(iv['xLo']) / (S_Q - 1), 10, 64) <= 1 - uLo)
     bHi_ok = (iv['bHi'] <= (1 - Fraction(1, S_INT)) * (1 - uHi) * (1 - uHi)) or (
@@ -500,24 +549,29 @@ def check_interval_q(b, N, envE, envD, excTabs, nearTabs, p1Tabs, deltaCands, iv
                 0 <= bStar < S_Q and cStar >= 0 and uLo * cStar < 16 and
                 (cStar <= 1 or (1 - uLo) * exp_up(uLo * cStar, 4, 64) <= 1) and
                 iv['bLo'] >= 0 and bLo_ok and
-                iv['bHi'] >= 0 and bHi_ok and
-                0 <= iv['covCap'] <= 1)
+                iv['bHi'] >= 0 and bHi_ok)
     targetRat = (1 - Fraction(1, 1 << 40)) * (1 + Fraction(1, iv['xHi']))
-    useTabs = iv['nearIdx'] < len(nearTabs) and iv['p1Idx'] < len(p1Tabs)
-    c0Thr = nearTabs[iv['nearIdx']]['thr'] if useTabs else Fraction(0)
+    useTabs = (iv['nearIdx'] < len(nearTabs) and iv['p1Idx'] < len(p1Tabs) and
+               nearTabs[iv['nearIdx']]['thr'] == p1Tabs[iv['p1Idx']]['thr'])
     p1Thr = p1Tabs[iv['p1Idx']]['thr'] if useTabs else Fraction(0)
     if useTabs:
         nt = nearTabs[iv['nearIdx']]
         nearCells = sum(envE['cellP'][i] * nt['certs'][i]['val'] for i in range(len(envE['cells'])))
-        nearHinge = (nearCells + envE['restC']) / (1 - envE['tail']) + K * S_Q * binE
+        p1Hinge = (nearCells + envE['restP']) / (1 - envE['tail']) + S_Q * binE
         pt = p1Tabs[iv['p1Idx']]
         p1Cells = sum(envE['cellP'][i] * pt['certs'][i]['val'] for i in range(len(envE['cells'])))
-        p1Hinge = (p1Cells + envE['restP']) / (1 - envE['tail']) + S_Q * binE
+        p1Prob = (p1Cells + envE['restProb']) / (1 - envE['tail']) + binE
     else:
-        nearHinge = meanC_mul
         p1Hinge = meanP_mul
-    hRat = ((uHi / Fraction(1 << A)) * nearHinge + uHi * p1Hinge) / 2
-    covRat = (iv['covCap'] / 2) * (uHi * meanP_mul)
+        p1Prob = Fraction(1)
+    covCells = Fraction(0)
+    for i, c in enumerate(envE['cells']):
+        p = envE['cellP'][i]
+        cc = covCerts[i]
+        m = cell_mean_hi_q(b, 0, envE, c)
+        lin = (covAQ / 2 + uHi * (c1Q + cc['thr']) / 3) * (uHi * m) + cc['cert']['val']
+        covCells += p * (lin if lin <= 1 else Fraction(1))
+    covRat = ((covCells + envE['restProb']) / (1 - envE['tail']) + binE) / 2
     if not iv['useBellman']:
         tot = lossRat + excRat + gNewRat
         return (okCommon and tot <= targetRat), tot - targetRat
@@ -525,19 +579,21 @@ def check_interval_q(b, N, envE, envD, excTabs, nearTabs, p1Tabs, deltaCands, iv
     ccLo = Fraction(1) / exp_up(ccArg, 4, 64)
     dcap = iv['bHi'] / NB
     sCap = iv['rCap'] * iv['bHi']
+    hRat = (uHi * p1Hinge + (l1Q + uHi * p1Thr) * p1Prob) / 2
     if len(iv['candChoices']) != len(envD['cells']):
         return False, Fraction(999)
+    uHi1 = Fraction(iv['xHi'] - 1, S_INT)
     dlbPois = Fraction(0)
-    for i, ch in enumerate(iv['candChoices']):
-        if ch is not None:
-            dc = deltaCands[ch]
+    for i, ch_list in enumerate(iv['candChoices']):
+        for j in ch_list:
+            if not (0 <= j < len(deltaCands)):
+                return False, Fraction(999)
+            dc = deltaCands[j]
             if not (dc['cellIdx'] == i and dc['rEff'] <= iv['rCap']):
                 return False, Fraction(999)
-            arg = Fraction(iv['xHi'] - 1, S_INT) * (dc['rEff'] / dc['m0'])
-            expF = 1 - Fraction(1) / exp_low(arg, iv['jDel'], 64)
-            dlbPois += envD['cellPLo'][i] * iv['bHi'] * dc['mNet'] * expF
+        dlbPois += envD['cellPLo'][i] * (iv['bHi'] / NB) * staircase_val_q(uHi1, iv['jDel'], deltaCands, ch_list)
     dcapRatHi = min(dcap / (2 * uLo), sCap / 2)
-    dlbPosRat = Fraction(iv['xLo'] - 1, iv['xLo']) * (dlbPois / (2 * Fraction(iv['xHi'] - 1, S_INT)))
+    dlbPosRat = Fraction(iv['xLo'] - 1, iv['xLo']) * (dlbPois / (2 * uHi1))
     if iv['useMulDelta']:
         dlbRat = dlbPosRat / (1 - envD['tail']) - dcapRatHi * (envD['tail'] / (1 - envD['tail']) + binD)
     else:
@@ -546,9 +602,10 @@ def check_interval_q(b, N, envE, envD, excTabs, nearTabs, p1Tabs, deltaCands, iv
     okB = (okCommon and iv['xLo'] >= 2 and iv['bHi'] > 0 and 0 <= iv['rCap'] <= 1 and ccArg < 16 and
            sCap + 3 * dcap <= Fraction(1, 2) * (1 - Fraction(1, S_INT)) * pfLo * iv['bHi'] and
            sCap + 3 * dcap <= pfLo * ccLo * iv['bHi'] and
-           l0 + (uHi / Fraction(1 << A)) * c0Thr <= iv['covCap'] and
-           iv['covCap'] + sCap + 2 * dcap <= wMinLo * pfLo * iv['bHi'] and
-           iv['covCap'] + sCap + 2 * dcap + wMinLo * pfLo * (uHi * p1Thr) <= wMinLo * pfLo and
+           covAQ + uHi * (c1Q + 3) + sCap + 2 * dcap <= wMinLo * pfLo * iv['bHi'] and
+           covAQ + uHi * (c1Q + 3) + sCap + 2 * dcap + wMinLo * pfLo * (3 * uHi) <= wMinLo * pfLo and
+           l1Q + uHi * p1Thr <= wMinLo * pfLo * iv['bHi'] and
+           l1Q + uHi * p1Thr + wMinLo * pfLo * (uHi * p1Thr) <= wMinLo * pfLo and
            dlbRat >= 0)
     tot = lossRat - dlbRat + excRat + covRat + hRat + gNewRat + price2Rat + nearDropRat
     return (okB and tot <= targetRat), tot - targetRat
@@ -598,7 +655,8 @@ def rdown_rel(x: Fraction, bits: int = 44) -> Fraction:
 
 # ---- Exact certificate builders ----
 
-def build_pois_env_exact(b: int, N: int, kMax: int, d_sig: float, min_pcell: float = 2e-6):
+def build_pois_env_exact(b: int, N: int, kMax: int, d_sig: float, min_pcell: float = 2e-6,
+                         split_n4_cells=()):
     M = 1 << b
     S = N + kMax
     m = S - 1
@@ -630,14 +688,19 @@ def build_pois_env_exact(b: int, N: int, kMax: int, d_sig: float, min_pcell: flo
 
     pSmHi = min(Fraction(1, 1), rup(sum(pW[:5]), 84))
     pSmLo = rdown(sum(pWLo[:5]), 84)
+    pSm3Hi = min(Fraction(1, 1), rup(sum(pW[:4]), 84))
+    pSm3Lo = rdown(sum(pWLo[:4]), 84)
 
     # Select cells using float estimate
-    mu_f = float(mu)
     pW_f = [float(x) for x in pW[:10]]
     pSm_f = float(pSmHi)
+    pSm3_f = float(pSm3Hi)
     logM = flgamma(M + 1)
     lpsm = flog(pSm_f)
+    lpsm3 = flog(pSm3_f)
+    lp4 = flog(pW_f[4])
     lp = [flog(pW_f[n]) for n in [5, 6, 7, 8]]
+    split_set = set(split_n4_cells)
     cells = []
     for n6 in range(14):
         for n7 in range(6):
@@ -649,15 +712,28 @@ def build_pois_env_exact(b: int, N: int, kMax: int, d_sig: float, min_pcell: flo
                     p = fexp(logM - flgamma(n6+1) - flgamma(n7+1) - flgamma(n8+1) - flgamma(n9+1)
                                  - flgamma(M - nt + 1) + n6*lp[0] + n7*lp[1] + n8*lp[2] + n9*lp[3] + (M-nt)*lpsm)
                     if p >= min_pcell:
-                        cells.append((n6, n7, n8, n9))
+                        if (n6, n7, n8, n9) in split_set:
+                            n4_mean = (M - nt) * pW_f[4] / pSm_f
+                            k4_max = min(M - nt, int(n4_mean + 16.0 * math.sqrt(max(1.0, n4_mean)) + 50))
+                            for k4 in range(k4_max + 1):
+                                nt4 = nt + k4
+                                p4 = fexp(logM - flgamma(k4+1) - flgamma(n6+1) - flgamma(n7+1) - flgamma(n8+1) - flgamma(n9+1)
+                                          - flgamma(M - nt4 + 1) + k4*lp4 + n6*lp[0] + n7*lp[1] + n8*lp[2] + n9*lp[3] + (M - nt4)*lpsm3)
+                                if p4 >= min_pcell:
+                                    cells.append((k4, n6, n7, n8, n9))
+                        else:
+                            cells.append((None, n6, n7, n8, n9))
 
     cellP = []
     cellPLo = []
     for c in cells:
         cs = cell_sum(c)
+        n4 = n4_of(c)
         cnt = Fraction(cell_count(M, c))
-        pHi = cnt * (pW[5] ** c[0]) * (pW[6] ** c[1]) * (pW[7] ** c[2]) * (pW[8] ** c[3]) * pow_up_q(128, pSmHi, M - cs)
-        pLo = cnt * (pWLo[5] ** c[0]) * (pWLo[6] ** c[1]) * (pWLo[7] ** c[2]) * (pWLo[8] ** c[3]) * pow_lo_q(128, pSmLo, M - cs)
+        pSHi = pSm3Hi if c[0] is not None else pSmHi
+        pSLo = pSm3Lo if c[0] is not None else pSmLo
+        pHi = cnt * (pW[4] ** n4) * (pW[5] ** c[1]) * (pW[6] ** c[2]) * (pW[7] ** c[3]) * (pW[8] ** c[4]) * pow_up_q(128, pSHi, M - cs)
+        pLo = cnt * (pWLo[4] ** n4) * (pWLo[5] ** c[1]) * (pWLo[6] ** c[2]) * (pWLo[7] ** c[3]) * (pWLo[8] ** c[4]) * pow_lo_q(128, pSLo, M - cs)
         cellP.append(rup_rel(pHi, 44))
         cellPLo.append(rdown_rel(pLo, 44))
 
@@ -670,7 +746,7 @@ def build_pois_env_exact(b: int, N: int, kMax: int, d_sig: float, min_pcell: flo
 
     env = dict(
         kMax=kMax, mu=mu, jExp=jExp, sExp=sExp, jTail=jTail,
-        pW=pW, pWLo=pWLo, pSmHi=pSmHi, pSmLo=pSmLo, tail=tail,
+        pW=pW, pWLo=pWLo, pSmHi=pSmHi, pSmLo=pSmLo, pSm3Hi=pSm3Hi, pSm3Lo=pSm3Lo, tail=tail,
         cells=cells, cellP=cellP, cellPLo=cellPLo, restProb=restProb,
         meanPTot=meanPTot, meanCTot=meanCTot, restP=Fraction(0), restC=Fraction(0),
     )
@@ -686,20 +762,22 @@ def build_pois_env_exact(b: int, N: int, kMax: int, d_sig: float, min_pcell: flo
 def build_chernoff_exact(b: int, env, c, var: int, thr: Fraction, is_hinge: bool):
     """Find best exact ChernoffCert (mode 0, 1, or 2) verified by check_chernoff_q."""
     M = 1 << b
-    n6, n7, n8, n9 = c
+    _, n6, n7, n8, n9 = c
+    n4 = n4_of(c)
+    Ksm = sm_cut(c)
     M_sm = M - cell_sum(c)
     thr_f = float(thr)
     pW_f = [float(x) for x in env['pW'][:6]]
     pWLo_f = [float(x) for x in env['pWLo'][:6]]
-    pSmHi_f = float(env['pSmHi'])
-    pSmLo_f = float(env['pSmLo'])
+    pSmHi_f = float(env_pSmHi(env, c))
+    pSmLo_f = float(env_pSmLo(env, c))
     mean_hi_q = cell_mean_hi_q(b, var, env, c)
     mean_hi_f = float(mean_hi_q)
 
     # Candidate mode 0 (trivial)
     best_ch = dict(
         mode=0, t=Fraction(0), sM=0, jE=0,
-        mSm=Fraction(0), m6=Fraction(0), m7=Fraction(0), m8=Fraction(0), m9=Fraction(0),
+        mSm=Fraction(0), m4=Fraction(0), m6=Fraction(0), m7=Fraction(0), m8=Fraction(0), m9=Fraction(0),
         negVal=Fraction(0), val=rup(mean_hi_q, 40) if is_hinge else Fraction(1)
     )
     best_val = float(best_ch['val'])
@@ -709,13 +787,19 @@ def build_chernoff_exact(b: int, env, c, var: int, thr: Fraction, is_hinge: bool
 
     def eval_mode1_flt(t_f):
         sm_ex = 0.0
-        for n in range(1, 5):
+        for n in range(1, Ksm):
             ym = VAR_MAX_FLT[var][n]
             u = t_f * ym
             if u > 400: return float('inf')
             a2 = 0.5 * t_f * t_f * (1.0 + u / 3.0 + u * u / 12.0) if u < 1e-4 else (fexp(u) - 1.0 - u) / (ym * ym)
             sm_ex += (pW_f[n] / pSmLo_f) * (t_f * VAR_M1_FLT[var][n] + a2 * VAR_M2_FLT[var][n])
         lv = M_sm * flog1p(sm_ex) - t_f * thr_f + (-1.0 - flog(t_f) if is_hinge else 0.0)
+        if n4 > 0:
+            ym = VAR_MAX_FLT[var][4]; u = t_f * ym
+            if u > 400: return float('inf')
+            a2 = 0.5 * t_f * t_f * (1.0 + u / 3.0 + u * u / 12.0) if u < 1e-4 else (fexp(u) - 1.0 - u) / (ym * ym)
+            ex4 = t_f * VAR_M1_FLT[var][4] + a2 * VAR_M2_FLT[var][4]
+            lv += n4 * flog1p(ex4)
         for n, cnt in [(5, n6), (6, n7), (7, n8), (8, n9)]:
             if cnt > 0:
                 if var == 0:
@@ -732,12 +816,16 @@ def build_chernoff_exact(b: int, env, c, var: int, thr: Fraction, is_hinge: bool
 
     def eval_mode2_flt(t_f):
         sm_def = 0.0
-        for n in range(1, 5):
+        for n in range(1, Ksm):
             d = t_f * VAR_M1_LO_FLT[var][n] - 0.5 * t_f * t_f * VAR_M2_FLT[var][n]
             if d > 0:
                 sm_def += (pWLo_f[n] / pSmHi_f) * d
         if sm_def >= 1.0: return float('inf')
-        lv = M_sm * flog(1.0 - sm_def) + t_f * thr_f - 1.0 - flog(t_f)
+        lv = M_sm * flog1p(-sm_def) + t_f * thr_f - 1.0 - flog(t_f)
+        if n4 > 0:
+            d4 = max(0.0, t_f * VAR_M1_LO_FLT[var][4] - 0.5 * t_f * t_f * VAR_M2_FLT[var][4])
+            if d4 >= 1.0: return float('inf')
+            lv += n4 * flog1p(-d4)
         for n, cnt in [(5, n6), (6, n7), (7, n8), (8, n9)]:
             if cnt > 0:
                 if var == 0:
@@ -757,17 +845,15 @@ def build_chernoff_exact(b: int, env, c, var: int, thr: Fraction, is_hinge: bool
         max_u = max([float(t_q * VAR_MAX_Q[var][n]) for n in range(5)] +
                     [(float(t_q * Fraction(law_y(n, 0, 0)) * SC_LAW_Q) if var == 0 else float(t_q * VAR_MAX_Q[var][n]))
                      for n, cnt in [(5, n6), (6, n7), (7, n8), (8, n9)] if cnt > 0])
-        # Choose sM compactly so Lean kernel checking is fast (8..15 squarings)
-        sM = max(6, min(15, int(math.ceil(flog2(max(1.0, max_u)))) + 7))
-        if max_u >= (1 << sM):
-            sM = int(math.ceil(flog2(max_u + 1.0))) + 4
-        # Mode 1 calls expLow only ONCE per cell, so jE <= 72 is fast and exact!
+        # The one-five cell of B30 needs a long positive tilt. Keep expUp accurate
+        # on the large marks without amplifying rounding of the small ones.
+        sM = int(math.ceil(flog2(max(1.0, max_u)))) + 15
         u_e = float(t_q * thr) + (1.0 if is_hinge else 0.0)
-        if u_e > 24.0:
-            return None
-        jE = max(8, min(72, int(math.ceil(2.6 * u_e + 10))))
-        smEx = sum((env['pW'][n] / env['pSmLo']) * quad_pos_excess_q(var, n, sM, t_q) for n in range(5))
+        jE = int(math.ceil(1.7 * u_e + 18))
+        pLo = env_pSmLo(env, c)
+        smEx = sum((env['pW'][n] / pLo) * quad_pos_excess_q(var, n, sM, t_q) for n in range(Ksm))
         mSm = rup(1 + smEx, 60)
+        m4 = Fraction(0) if n4 == 0 else rup(1 + quad_pos_excess_q(var, 4, sM, t_q), 60)
         ms = []
         for n, cnt in [(5, n6), (6, n7), (7, n8), (8, n9)]:
             if cnt == 0:
@@ -775,7 +861,8 @@ def build_chernoff_exact(b: int, env, c, var: int, thr: Fraction, is_hinge: bool
             else:
                 bn = classlaw_pos_mgf_q(n, sM, t_q) if var == 0 else (1 + quad_pos_excess_q(var, n, sM, t_q))
                 ms.append(rup(bn, 60))
-        mgf = ((1 if n6 == 0 else ms[0] ** n6) * (1 if n7 == 0 else ms[1] ** n7) *
+        mgf = ((1 if n4 == 0 else pow_up_q(64, m4, n4)) *
+               (1 if n6 == 0 else ms[0] ** n6) * (1 if n7 == 0 else ms[1] ** n7) *
                (1 if n8 == 0 else ms[2] ** n8) * (1 if n9 == 0 else ms[3] ** n9) *
                pow_up_q(64, mSm, M_sm))
         denom = (t_q * exp_low(t_q * thr + 1, jE, 64)) if is_hinge else exp_low(t_q * thr, jE, 64)
@@ -783,7 +870,7 @@ def build_chernoff_exact(b: int, env, c, var: int, thr: Fraction, is_hinge: bool
         if val_raw >= best_ch['val']:
             return None
         val = rup_rel(val_raw, 40)
-        ch = dict(mode=1, t=t_q, sM=sM, jE=jE, mSm=mSm, m6=ms[0], m7=ms[1], m8=ms[2], m9=ms[3],
+        ch = dict(mode=1, t=t_q, sM=sM, jE=jE, mSm=mSm, m4=m4, m6=ms[0], m7=ms[1], m8=ms[2], m9=ms[3],
                   negVal=Fraction(0), val=val)
         return ch if check_chernoff_q(b, var, env, c, thr, is_hinge, ch) else None
 
@@ -794,18 +881,24 @@ def build_chernoff_exact(b: int, env, c, var: int, thr: Fraction, is_hinge: bool
         u_thr = float(t_q * thr)
         if u_thr > 24.0:
             return None
-        sM = max(6, min(15, int(math.ceil(flog2(max(1.0, u_thr)))) + 7))
-        if u_thr >= (1 << sM):
-            sM = int(math.ceil(flog2(u_thr + 1.0))) + 4
+        sM = int(math.ceil(flog2(max(1.0, u_thr)))) + 15
         max_neg_u = max([0.0] + [float(t_q * Fraction(law_y(n, 0, 0)) * SC_LAW_Q)
                                  for n, cnt in [(5, n6), (6, n7), (7, n8), (8, n9)] if cnt > 0 and var == 0])
         if max_neg_u > 16.0:
             return None
         jE = max(8, min(52, int(math.ceil(2.6 * max_neg_u + 10))))
-        smDef = sum((env['pWLo'][n] / env['pSmHi']) * quad_neg_deficit_q(var, n, t_q) for n in range(5))
+        pHi = env_pSmHi(env, c)
+        smDef = sum((env['pWLo'][n] / pHi) * quad_neg_deficit_q(var, n, t_q) for n in range(Ksm))
         if 1 - smDef <= 0:
             return None
         mSm = rup(1 - smDef, 60)
+        if n4 == 0:
+            m4 = Fraction(0)
+        else:
+            b4 = 1 - quad_neg_deficit_q(var, 4, t_q)
+            if b4 <= 0:
+                return None
+            m4 = rup(b4, 60)
         ms = []
         for n, cnt in [(5, n6), (6, n7), (7, n8), (8, n9)]:
             if cnt == 0:
@@ -815,7 +908,8 @@ def build_chernoff_exact(b: int, env, c, var: int, thr: Fraction, is_hinge: bool
                 if bn <= 0:
                     return None
                 ms.append(rup(bn, 60))
-        mgf = ((1 if n6 == 0 else ms[0] ** n6) * (1 if n7 == 0 else ms[1] ** n7) *
+        mgf = ((1 if n4 == 0 else pow_up_q(64, m4, n4)) *
+               (1 if n6 == 0 else ms[0] ** n6) * (1 if n7 == 0 else ms[1] ** n7) *
                (1 if n8 == 0 else ms[2] ** n8) * (1 if n9 == 0 else ms[3] ** n9) *
                pow_up_q(64, mSm, M_sm))
         neg_raw = exp_up(t_q * thr, sM, 64) * mgf / (t_q * E_LOW_Q)
@@ -826,15 +920,15 @@ def build_chernoff_exact(b: int, env, c, var: int, thr: Fraction, is_hinge: bool
         val = rup_rel(diff + negVal, 40)
         if val >= best_ch['val']:
             return None
-        ch = dict(mode=2, t=t_q, sM=sM, jE=jE, mSm=mSm, m6=ms[0], m7=ms[1], m8=ms[2], m9=ms[3],
+        ch = dict(mode=2, t=t_q, sM=sM, jE=jE, mSm=mSm, m4=m4, m6=ms[0], m7=ms[1], m8=ms[2], m9=ms[3],
                   negVal=negVal, val=val)
         return ch if check_chernoff_q(b, var, env, c, thr, is_hinge, ch) else None
 
-    # Grid search + local refinement for mode 1 (cap t*thr <= 22 so jE <= 72 in Lean kernel!)
+    # Grid search + local refinement for mode 1.
     ym_max = max([VAR_MAX_FLT[var][n] for n in range(1, 5)] +
                  [VAR_MAX_FLT[var][n] for n, cnt in [(5, n6), (6, n7), (7, n8), (8, n9)] if cnt > 0])
     lo = flog(1e-5 / max(1e-9, ym_max))
-    t_cap = min(200.0 / max(1e-9, ym_max), 22.0 / max(1e-6, thr_f), 1e5)
+    t_cap = min(200.0 / max(1e-9, ym_max), 64.0 / max(1e-6, thr_f), 1e5)
     hi = flog(max(fexp(lo) * 2.0, t_cap))
     b1_lt, b1_v = None, best_val
     for k in range(44):
@@ -843,11 +937,13 @@ def build_chernoff_exact(b: int, env, c, var: int, thr: Fraction, is_hinge: bool
         if v < b1_v:
             b1_v = v; b1_lt = lt
     if b1_lt is not None:
-        for k in range(17):
-            lt = min(hi, b1_lt - 0.3 + 0.6 * k / 16.0)
-            v = eval_mode1_flt(fexp(lt))
-            if v < b1_v:
-                b1_v = v; b1_lt = lt
+        for step in (0.04, 0.005, 0.000625):
+            center = b1_lt
+            for k in range(-6, 7):
+                lt = min(hi, center + step * k)
+                v = eval_mode1_flt(fexp(lt))
+                if v < b1_v:
+                    b1_v = v; b1_lt = lt
         ch1 = make_exact_mode1(fexp(b1_lt))
         if ch1 is not None and ch1['val'] < best_ch['val']:
             best_ch = ch1; best_val = float(ch1['val'])
@@ -882,74 +978,94 @@ def build_hinge_table_exact(b: int, env, var: int, thr: Fraction):
     return dict(thr=thr, certs=certs)
 
 
+def build_prob_table_exact(b: int, env, var: int, thr: Fraction):
+    certs = [build_chernoff_exact(b, env, c, var, thr, False) for c in env['cells']]
+    return dict(thr=thr, certs=certs)
+
+
+def build_cov_certs_exact(b: int, N: int, envE):
+    """Per-cell probability-tail certificates optimizing `covFnW` at the binding budget `u ≈ 0.017`."""
+    u_ref = 0.017
+    covAQ_ref = N / float(1 << b) + u_ref
+    c1Q_ref = 2.0 - 2.0 ** (-(H - b))
+    covCerts = []
+    triv_ch = dict(
+        mode=0, t=Fraction(0), sM=0, jE=0,
+        mSm=Fraction(0), m4=Fraction(0), m6=Fraction(0), m7=Fraction(0), m8=Fraction(0), m9=Fraction(0),
+        negVal=Fraction(0), val=Fraction(1),
+    )
+    for c in envE['cells']:
+        m_f = float(cell_mean_hi_q(b, 0, envE, c))
+        best = dict(thr=Fraction(0), cert=triv_ch)
+        best_sc = 1.0
+        if m_f < 60.0:
+            for off in (0.03, 0.06, 0.10, 0.15, 0.22, 0.32, 0.45, 0.65, 0.95, 1.4, 2.0, 3.2, 5.0):
+                thr_q = dyadic_near(m_f + off, 8)
+                ch = build_chernoff_exact(b, envE, c, 0, thr_q, False)
+                lin_f = (covAQ_ref / 2.0 + u_ref * (c1Q_ref + float(thr_q)) / 3.0) * (u_ref * m_f) + float(ch['val'])
+                sc = min(1.0, lin_f)
+                if sc < best_sc:
+                    best_sc = sc
+                    best = dict(thr=thr_q, cert=ch)
+        assert check_chernoff_q(b, 0, envE, c, best['thr'], False, best['cert'])
+        covCerts.append(best)
+    return covCerts
+
+
+# Staircase rEff levels (all satisfy (K+1)*(2 - rEff) <= NB * rEff, i.e. rEff >= 36/1579 ≈ 0.0228).
+R_GRID = (0.498, 0.495, 0.48, 0.46, 0.44, 0.42, 0.40, 0.38, 0.35, 0.32, 0.28, 0.24, 0.20, 0.16, 0.13, 0.10, 0.075, 0.055, 0.04, 0.03, 0.0235)
+R_CAP_GRID = R_GRID
+
+
 def build_delta_cands_exact(b: int, envD):
-    """Build exact verified DeltaCandCerts across cells of envD."""
+    """Build staircase delta candidates (cellIdx, rEff, pCut) across cells of envD."""
     cands = []
+    r_vals = sorted(set(dyadic_near(r, 10) for r in R_GRID))
     for idx, c in enumerate(envD['cells']):
         p_nom = float(cell_mean_hi_q(b, 0, envD, c))
-        z_nom = float(cell_mean_hi_q(b, 2, envD, c))
-        if p_nom >= 1.95:
+        if p_nom >= 1.98:
             continue
-        pZ1 = cell_mean_hi_q(b, 2, envD, c) / S_Q
-        for s_off in [-0.25, -0.14, -0.05, 0.02, 0.08, 0.16, 0.28]:
-            pLo_f = max(0.05, min(1.94, p_nom + s_off))
-            pLo = dyadic_near(pLo_f, 12)
-            wLo = 2 - pLo
-            if wLo <= 0:
+        for rEff in r_vals:
+            if Fraction(K + 1) * (2 - rEff) > NB * rEff:
                 continue
-            A_cap = NB * wLo
-            eP = build_chernoff_exact(b, envD, c, 0, pLo, True)
-            if wLo - eP['val'] <= 0:
+            pCut = build_chernoff_exact(b, envD, c, 0, 2 - rEff, False)
+            if pCut['val'] >= 1:
                 continue
-            for zm in [0.88, 0.96, 1.04, 1.14, 1.28]:
-                z0_f = max(float(A_cap), z_nom * zm)
-                z0 = max(A_cap, dyadic_up(z0_f, 12))
-                eZ = build_chernoff_exact(b, envD, c, 2, z0, True)
-                m_lb = (wLo - eP['val']) / z0 - (wLo / (z0 * z0)) * eZ['val']
-                if m_lb <= 0:
-                    continue
-                m0 = wLo / z0
-                for rEff_f in [0.497, 0.48, 0.42, 0.34, 0.26, 0.20, 0.14, 0.09, 0.05, 0.03, 0.015, 0.008]:
-                    rEff = dyadic_near(rEff_f, 10)
-                    if rEff / m0 > S_Q:
-                        continue
-                    pCut = build_chernoff_exact(b, envD, c, 0, 2 - rEff, False)
-                    mNet_raw = m_lb - m0 * (pCut['val'] + pZ1)
-                    if mNet_raw <= 0:
-                        continue
-                    mNet = rdown(mNet_raw, 40)
-                    if mNet <= 0:
-                        continue
-                    dc = dict(cellIdx=idx, pLo=pLo, z0=z0, rEff=rEff, m0=m0, mNet=mNet,
-                              eP=eP, eZ=eZ, pCut=pCut)
-                    if check_delta_cand_q(b, envD, dc):
-                        cands.append(dc)
+            cands.append(dict(cellIdx=idx, rEff=rEff, pCut=pCut))
     return cands
 
 
 def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float = 3.1,
-                   min_pcell: float = 2e-7, kMax: int = 176, verbose: bool = True):
+                   min_pcell: float = 2e-7, verbose: bool = True, max_depth: int = 9,
+                   kMax_exc: int = 36, split_n4_cells=None):
     t0 = time.time()
-    envE = build_pois_env_exact(b, N, kMax, d_exc, min_pcell)
-    envD = build_pois_env_exact(b, N, kMax, d_del, min_pcell)
+    if split_n4_cells is None:
+        split_n4_cells = ((1, 0, 0, 0),) if b == 30 else ()
+    # Only the excess/mean estimates multiply the tail by 2^160. Delta is capped by bHi / 1561.
+    envE = build_pois_env_exact(b, N, kMax_exc, d_exc, min_pcell, split_n4_cells=split_n4_cells)
+    envD = build_pois_env_exact(b, N, 7, d_del, min_pcell, split_n4_cells=split_n4_cells)
     if verbose:
         print(f"[b={b} N={N}] envs built ({len(envE['cells'])}/{len(envD['cells'])} cells, "
               f"tail={float(envE['tail']):.3e}/{float(envD['tail']):.3e}) in {time.time()-t0:.1f}s", flush=True)
 
-    # Build deltaCands
+    # Build deltaCands and group by cell (sorted by ascending rEff)
     deltaCands = build_delta_cands_exact(b, envD)
     cands_by_cell = [[] for _ in envD['cells']]
     for j, dc in enumerate(deltaCands):
-        cands_by_cell[dc['cellIdx']].append((j, dc))
+        keep_f = max(0.0, 1.0 - float(dc['pCut']['val']))
+        if keep_f > 0.0:
+            cands_by_cell[dc['cellIdx']].append((j, dc['rEff'], float(dc['rEff']), keep_f))
+    for i in range(len(cands_by_cell)):
+        cands_by_cell[i].sort(key=lambda x: x[1])
     if verbose:
-        print(f"[b={b} N={N}] {len(deltaCands)} verified deltaCands in {time.time()-t0:.1f}s", flush=True)
+        print(f"[b={b} N={N}] {len(deltaCands)} delta candidates in {time.time()-t0:.1f}s", flush=True)
 
-    # Build nearTabs & p1Tabs
-    meanC_f = float(envE['meanCTot'])
-    nearTabs = [build_hinge_table_exact(b, envE, 1, dyadic_near(mult * meanC_f, 10))
-                for mult in [1.2, 1.6, 2.5, 4.0, 7.0, 12.0, 20.0, 35.0]]
-    p1Tabs = [build_hinge_table_exact(b, envE, 0, Fraction(thr_int))
-              for thr_int in [3, 4, 6, 8, 12, 20, 36, 64]]
+    # Build paired nearTabs (hinge at P_1) & p1Tabs (prob tail at P_1) and per-cell covCerts
+    p1_thrs = [dyadic_near(thr_f, 8) for thr_f in
+               [2.5, 3.5, 5.0, 7.0, 10.0, 12.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 22.0, 24.0, 28.0, 36.0, 48.0]]
+    nearTabs = [build_hinge_table_exact(b, envE, 0, t) for t in p1_thrs]
+    p1Tabs = [build_prob_table_exact(b, envE, 0, t) for t in p1_thrs]
+    covCerts = build_cov_certs_exact(b, N, envE)
 
     # Build excTabs for bStar values needed across uLo ∈ [1/S, qCut/S]
     # Exact cStar = 1 gives bStar = 2*S / (S + 2) which is valid for ALL xLo >= 1 via cStar <= 1!
@@ -969,6 +1085,9 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
         q_val = dyadic_near(b_f, 12)
         if q_val not in bStar_vals:
             bStar_vals.append(q_val)
+    # Resolve the switch between cover and probe near the binding intervals.
+    bStar_vals.extend(Fraction(2) + Fraction(i, 8192) for i in range(44, 112, 2))
+    bStar_vals.extend(Fraction(2) + Fraction(i, 8192) for i in range(60, 88))
     bStar_vals = sorted(set(bStar_vals))
     excTabs = [build_hinge_table_exact(b, envE, 0, bs) for bs in bStar_vals]
     if verbose:
@@ -981,8 +1100,8 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
         bLo_s = (1 - uLo_s) ** 2; bHi_s = (1 - Fraction(1, S_INT)) * (1 - uHi_s) ** 2
         iv_s = dict(xLo=1, xHi=xs, useBellman=False, useMulDelta=False, excIdx=0,
                     nearIdx=len(nearTabs), p1Idx=len(p1Tabs), bLo=bLo_s, bHi=bHi_s,
-                    rCap=Fraction(0), covCap=Fraction(0), jDel=0, candChoices=[])
-        ok_s, _ = check_interval_q(b, N, envE, envD, excTabs, nearTabs, p1Tabs, deltaCands, iv_s)
+                    rCap=Fraction(0), jDel=0, candChoices=[])
+        ok_s, _ = check_interval_q(b, N, envE, envD, excTabs, nearTabs, p1Tabs, covCerts, deltaCands, iv_s)
         if ok_s:
             x_small = xs
         else:
@@ -1021,6 +1140,9 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
 
     # Precompute float tables for instant pre-scoring!
     cellP_E_f = [float(p) for p in envE['cellP']]
+    cellM_E_f = [float(cell_mean_hi_q(b, 0, envE, c)) for c in envE['cells']]
+    cov_thr_f = [float(cc['thr']) for cc in covCerts]
+    cov_val_f = [float(cc['cert']['val']) for cc in covCerts]
     cellPLo_D_f = [float(p) for p in envD['cellPLo']]
     exc_h_f = [[float(ch['val']) for ch in et['certs']] for et in excTabs]
     exc_bStar_f = [float(et['thr']) for et in excTabs]
@@ -1028,8 +1150,7 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
     p1_h_sum_f = [sum(cellP_E_f[i] * float(pt['certs'][i]['val']) for i in range(len(cellP_E_f))) for pt in p1Tabs]
     tailE_f = float(envE['tail']); tailD_f = float(envD['tail'])
     meanP_E_f = float(envE['meanPTot']) / (1.0 - tailE_f)
-    meanC_E_f = float(envE['meanCTot']) / (1.0 - tailE_f)
-    restProb_E_f = float(envE['restProb']); restP_E_f = float(envE['restP']); restC_E_f = float(envE['restC'])
+    restProb_E_f = float(envE['restProb']); restP_E_f = float(envE['restP'])
 
     def solve_interval(xLo, xHi):
         uLo = Fraction(xLo, S_INT)
@@ -1044,7 +1165,9 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
         wMinLo = Fraction(1) / exp_up(wMinArg, 4, 64)
         ccArg = Fraction(xHi * (V + 1)) / (S_Q - Fraction(V + 1))
         ccLo = Fraction(1) / exp_up(ccArg, 4, 64)
-        l0 = Fraction(N, 1 << b) + Fraction(2 * xHi + (Msc - 1) * lmaxHi, S_INT) + uHi
+        covAQ = Fraction(N, 1 << b) + Fraction(xHi + (Msc - 1) * lmaxHi, S_INT)
+        c1Q = Fraction(2) - Fraction(1, 1 << (H - b))
+        l1Q = covAQ + uHi * c1Q
 
         # Exact bLo and bHi: max of Bernoulli (exact for tiny x) and expUp(s=10) (tight for large x)!
         bLo_ber = (1 - uLo) * (1 - uLo)
@@ -1087,9 +1210,9 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
         for excIdx in top_exc:
             iv = dict(xLo=xLo, xHi=xHi, useBellman=False, useMulDelta=False,
                       excIdx=excIdx, nearIdx=len(nearTabs), p1Idx=len(p1Tabs),
-                      bLo=bLo, bHi=bHi, rCap=Fraction(0), covCap=Fraction(0), jDel=0,
+                      bLo=bLo, bHi=bHi, rCap=Fraction(0), jDel=0,
                       candChoices=[])
-            ok, margin = check_interval_q(b, N, envE, envD, excTabs, nearTabs, p1Tabs, deltaCands, iv)
+            ok, margin = check_interval_q(b, N, envE, envD, excTabs, nearTabs, p1Tabs, covCerts, deltaCands, iv)
             if (ok and not best_ok) or (ok == best_ok and margin < best_margin):
                 best_ok = ok; best_margin = margin; best_iv = iv
             if ok and margin < Fraction(-1, 200):
@@ -1107,77 +1230,102 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
         bLo_f = float(bLo); bHi_f = float(bHi); dcap_f = float(dcap); lwHi_f = float(lwHi)
         loss_f = (1.0 - bLo_f) / (2.0 * uLo_f)
         exc_best_f = exc_scores[0][0]
-        excIdx_best = top_exc[0]
-        gNew_f = (lwHi_f / 2.0) * (meanP_E_f + meanC_E_f * dcap_f)
+        gNew_f = (lwHi_f / 2.0) * (meanP_E_f * (1.0 + (K + 1) * dcap_f))
         p2_f = (uHi_f * lwHi_f / 2.0) * meanP_E_f
 
-        tab_pairs = [(len(nearTabs), len(p1Tabs))] + [(ni, pi) for ni in range(len(nearTabs)) for pi in range(len(p1Tabs))]
-        r_grid = [dyadic_near(r, 10) for r in [0.497, 0.48, 0.42, 0.34, 0.26, 0.20, 0.14, 0.09, 0.05, 0.03, 0.015, 0.008]]
+        tab_pairs = [(len(nearTabs), len(p1Tabs))] + [(pi, pi) for pi in range(len(p1Tabs))]
+        r_grid = [dyadic_near(r, 10) for r in R_CAP_GRID]
+        uHi1_f = (xHi - 1) / S_FLT
+        covAQ_f = float(covAQ); c1Q_f = float(c1Q); l1Q_f = float(l1Q)
+        covCells_f = sum(
+            cellP_E_f[i] * min(1.0, (covAQ_f / 2.0 + uHi_f * (c1Q_f + cov_thr_f[i]) / 3.0) * (uHi_f * cellM_E_f[i]) + cov_val_f[i])
+            for i in range(len(cellP_E_f))
+        )
+        covRat_f = ((covCells_f + restProb_E_f) / (1.0 - tailE_f)) / 2.0
+        sCap_br1 = min(wMinLo * pfLo * bHi, wMinLo * pfLo * (1 - 3 * uHi)) - covAQ - uHi * (c1Q + 3) - 2 * dcap
+        rCap_lim = min(rCap_max_global, rdown(sCap_br1 / bHi, 20)) if sCap_br1 > 0 else Fraction(0)
+
+        @cache
+        def delta(r):
+            choices = []
+            total = 0.0
+            max_arg = 0.0
+            for prob, group in zip(cellPLo_D_f, cands_by_cell):
+                # Upper-right envelope in (rEff, keep) for rEff <= r: walk from largest rEff down.
+                avail = [item for item in group if item[1] <= r]
+                env_items = []
+                best_k = 0.0
+                for item in reversed(avail):
+                    if item[3] > best_k:
+                        env_items.append(item)
+                        best_k = item[3]
+                env_items.reverse()
+                # Prune steps that contribute negligible gain (< 2e-5 of cell score) to keep kernel fast.
+                kept = []
+                prev_e = 0.0
+                cell_sc = 0.0
+                for idx_e, (j, rq, rf, kf) in enumerate(env_items):
+                    arg = uHi1_f * NB * rf
+                    ef = -fexpm1(-arg)
+                    # Check if skipping this intermediate point loses <= 1e-5
+                    if idx_e + 1 < len(env_items):
+                        next_k = env_items[idx_e + 1][3]
+                        if (ef - prev_e) * (kf - next_k) < 1e-5:
+                            continue
+                    if ef > prev_e and kf > 0.0:
+                        cell_sc += (ef - prev_e) * kf
+                        prev_e = ef
+                        kept.append(j)
+                        if arg > max_arg:
+                            max_arg = arg
+                choices.append(kept)
+                total += prob * (bHi_f / NB) * cell_sc
+            return total, max_arg, choices
 
         bell_cands = []
-        for ni, pi in tab_pairs:
-            useTabs = ni < len(nearTabs) and pi < len(p1Tabs)
-            c0Thr = nearTabs[ni]['thr'] if useTabs else Fraction(0)
-            p1Thr = p1Tabs[pi]['thr'] if useTabs else Fraction(0)
-            covCap = rup(l0 + (uHi / Fraction(1 << A)) * c0Thr, 40)
-            if covCap > 1:
-                continue
-            sCap_max1 = wMinLo * pfLo * bHi - covCap - 2 * dcap
-            sCap_max2 = wMinLo * pfLo * (1 - uHi * p1Thr) - covCap - 2 * dcap
-            sCap_max = min(sCap_max1, sCap_max2)
-            if sCap_max <= 0:
-                continue
-            rCap_lim = min(rCap_max_global, rdown(sCap_max / bHi, 20))
-            if rCap_lim <= 0:
-                continue
-            nh_f = ((near_h_sum_f[ni] + restC_E_f) / (1.0 - tailE_f)) if useTabs else meanC_E_f
-            p1h_f = ((p1_h_sum_f[pi] + restP_E_f) / (1.0 - tailE_f)) if useTabs else meanP_E_f
-            hRat_f = ((uHi_f / TWO_A) * nh_f + uHi_f * p1h_f) / 2.0
-            covRat_f = (float(covCap) / 2.0) * (uHi_f * meanP_E_f)
-            r_tries = sorted(set([rCap_lim] + [r for r in r_grid if r <= rCap_lim]), reverse=True)
-            for rCap_try in r_tries:
-                dlbPois_f = 0.0
-                max_arg = 0.0
-                choices_raw = []
-                for ci in range(len(envD['cells'])):
-                    best_j = None; best_sc = 0.0; best_arg = 0.0
-                    for j, dc in cands_by_cell[ci]:
-                        if dc['rEff'] <= rCap_try:
-                            arg_f = ((xHi - 1) / S_FLT) * float(dc['rEff'] / dc['m0'])
-                            sc = float(dc['mNet']) * (-fexpm1(-arg_f))
-                            if sc > best_sc:
-                                best_sc = sc; best_j = j; best_arg = arg_f
-                    choices_raw.append(best_j)
-                    if best_j is not None:
-                        dlbPois_f += cellPLo_D_f[ci] * bHi_f * best_sc
-                        if best_arg > max_arg: max_arg = best_arg
-                dcapRat_f = min(dcap_f / (2.0 * uLo_f), float(rCap_try) * bHi_f / 2.0)
-                dlbPos_f = ((xLo - 1) / xLo) * (dlbPois_f / (2.0 * ((xHi - 1) / S_FLT)))
-                dlb_mul_f = dlbPos_f / (1.0 - tailD_f) - dcapRat_f * (tailD_f / (1.0 - tailD_f))
-                dlb_add_f = dlbPos_f - dcapRat_f * tailD_f
-                useMul = dlb_mul_f >= dlb_add_f
-                dlb_f = max(dlb_mul_f, dlb_add_f)
-                if dlb_f <= 0:
+        if rCap_lim > 0:
+            for ni, pi in tab_pairs:
+                useTabs = ni < len(nearTabs) and pi < len(p1Tabs)
+                p1Thr = p1Tabs[pi]['thr'] if useTabs else Fraction(0)
+                if l1Q + uHi * p1Thr > wMinLo * pfLo * bHi:
                     continue
-                tot_f = loss_f - dlb_f + exc_best_f + covRat_f + hRat_f + gNew_f + p2_f
-                bell_cands.append((tot_f, ni, pi, covCap, rCap_try, useMul, max_arg, choices_raw))
+                if l1Q + uHi * p1Thr + wMinLo * pfLo * (uHi * p1Thr) > wMinLo * pfLo:
+                    continue
+                nh_f = ((near_h_sum_f[ni] + restP_E_f) / (1.0 - tailE_f)) if useTabs else meanP_E_f
+                p1p_f = ((p1_h_sum_f[pi] + restProb_E_f) / (1.0 - tailE_f)) if useTabs else 1.0
+                hRat_f = (uHi_f * nh_f + (l1Q_f + uHi_f * float(p1Thr)) * p1p_f) / 2.0
+                for rCap_try in r_grid:
+                    if rCap_try > rCap_lim:
+                        continue
+                    sCap_f = float(rCap_try) * bHi_f
+                    dlbPois_f, max_arg, choices_raw = delta(rCap_try)
+                    dcapRat_f = min(dcap_f / (2.0 * uLo_f), sCap_f / 2.0)
+                    dlbPos_f = ((xLo - 1) / xLo) * (dlbPois_f / (2.0 * uHi1_f))
+                    dlb_mul_f = dlbPos_f / (1.0 - tailD_f) - dcapRat_f * (tailD_f / (1.0 - tailD_f))
+                    dlb_add_f = dlbPos_f - dcapRat_f * tailD_f
+                    useMul = dlb_mul_f >= dlb_add_f
+                    dlb_f = max(dlb_mul_f, dlb_add_f)
+                    if dlb_f <= 0:
+                        continue
+                    tot_f = loss_f - dlb_f + exc_best_f + covRat_f + hRat_f + gNew_f + p2_f
+                    bell_cands.append((tot_f, ni, pi, rCap_try, useMul, max_arg, choices_raw))
 
         bell_cands.sort(key=lambda z: z[0])
-        for _, ni, pi, covCap, rCap_try, useMul, max_arg, choices_raw in bell_cands[:3]:
+        for _, ni, pi, rCap_try, useMul, max_arg, choices_raw in bell_cands[:3]:
             jDel = max(8, min(40, int(math.ceil(3.2 * max_arg + 10))))
             for excIdx in top_exc[:1]:
                 iv = dict(xLo=xLo, xHi=xHi, useBellman=True, useMulDelta=useMul,
                           excIdx=excIdx, nearIdx=ni, p1Idx=pi,
-                          bLo=bLo, bHi=bHi, rCap=rCap_try, covCap=covCap, jDel=jDel,
+                          bLo=bLo, bHi=bHi, rCap=rCap_try, jDel=jDel,
                           candChoices=choices_raw)
-                ok, margin = check_interval_q(b, N, envE, envD, excTabs, nearTabs, p1Tabs, deltaCands, iv)
+                ok, margin = check_interval_q(b, N, envE, envD, excTabs, nearTabs, p1Tabs, covCerts, deltaCands, iv)
                 if (ok and not best_ok) or (ok == best_ok and margin < best_margin):
                     best_ok = ok; best_margin = margin; best_iv = iv
                 if ok and margin < Fraction(-1, 500):
                     return True, iv, margin
         return best_ok, best_iv, best_margin
 
-    # Solve all intervals (adaptively subdivide only large-x intervals if needed, max depth 4!)
+    # Refine around the maximum of the interval bound, not the entire budget grid.
     final_ivs = []
     worst_margin = Fraction(-999)
     worst_iv = None
@@ -1185,7 +1333,7 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
     while stack:
         xLo, xHi, depth = stack.pop()
         ok, iv, margin = solve_interval(xLo, xHi)
-        if not ok and depth < 4 and xLo >= (1 << 116) and (xHi / max(1, xLo)) > 1.015:
+        if not ok and depth < max_depth and xLo >= (1 << 116) and xHi > xLo + 1:
             mid = int(math.isqrt(xLo * xHi))
             if xLo < mid < xHi:
                 stack.append((mid + 1, xHi, depth + 1))
@@ -1199,12 +1347,27 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
     if verbose:
         n_fail = sum(1 for ok, _, _ in final_ivs if not ok)
         print(f"[b={b} N={N}] {len(final_ivs)} intervals, all_ok={all_ok} (fails={n_fail}), "
-              f"worst_margin={float(worst_margin):+.5f} at {worst_iv} ({time.time()-t0:.1f}s)", flush=True)
+              f"worst_margin={float(worst_margin):+.9g} at {worst_iv} ({time.time()-t0:.1f}s)", flush=True)
     if not all_ok:
         return None, float(worst_margin), worst_iv
 
-    # Prune unused tabs and unused deltaCands so Lean kernel checking is ultra-fast!
+    # Reuse thresholds from the tight intervals wherever they also suffice on easier
+    # ones. Each distinct threshold costs a whole table of kernel MGF checks.
+    chosen = []
     ivs_only = [iv for _, iv, _ in final_ivs]
+    for _, iv, _ in sorted(final_ivs, key=lambda row: row[2], reverse=True):
+        orig = iv['excIdx']
+        if orig in chosen:
+            continue
+        for idx in sorted(chosen, reverse=True):
+            if idx > orig:
+                continue
+            iv['excIdx'] = idx
+            if check_interval_q(b, N, envE, envD, excTabs, nearTabs, p1Tabs, covCerts, deltaCands, iv)[0]:
+                break
+        else:
+            iv['excIdx'] = orig
+            chosen.append(orig)
     used_exc = sorted(set(iv['excIdx'] for iv in ivs_only))
     exc_map = {old: new for new, old in enumerate(used_exc)}
     excTabs_p = [excTabs[i] for i in used_exc]
@@ -1217,9 +1380,10 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
     p1_map = {old: new for new, old in enumerate(used_p1)}
     p1Tabs_p = [p1Tabs[i] for i in used_p1]
 
-    used_dc = sorted(set(j for iv in ivs_only if iv['useBellman'] for j in iv['candChoices'] if j is not None))
+    used_dc = sorted(set(j for iv in ivs_only if iv['useBellman'] for ch_list in iv['candChoices'] for j in ch_list))
     dc_map = {old: new for new, old in enumerate(used_dc)}
     deltaCands_p = [deltaCands[i] for i in used_dc]
+    assert all(check_delta_cand_q(b, envD, dc) for dc in deltaCands_p)
 
     ivs_p = []
     for iv in ivs_only:
@@ -1232,7 +1396,7 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
             iv2['nearIdx'] = len(nearTabs_p)
             iv2['p1Idx'] = len(p1Tabs_p)
         if iv['useBellman']:
-            iv2['candChoices'] = [None if j is None else dc_map[j] for j in iv['candChoices']]
+            iv2['candChoices'] = [[dc_map[j] for j in ch_list] for ch_list in iv['candChoices']]
         else:
             iv2['candChoices'] = []
         ivs_p.append(iv2)
@@ -1242,14 +1406,14 @@ def build_cert_for(b: int, N: int, qCut: int, d_exc: float = 2.6, d_del: float =
     for iv in ivs_p:
         assert iv['xLo'] <= cur <= iv['xHi'], f"Cover gap at {cur} vs {iv['xLo']}..{iv['xHi']}"
         cur = iv['xHi'] + 1
-        ok, _ = check_interval_q(b, N, envE, envD, excTabs_p, nearTabs_p, p1Tabs_p, deltaCands_p, iv)
+        ok, _ = check_interval_q(b, N, envE, envD, excTabs_p, nearTabs_p, p1Tabs_p, covCerts, deltaCands_p, iv)
         assert ok, f"Pruned interval failed: {iv['xLo']}..{iv['xHi']}"
     assert qCut < cur
 
     cert = dict(
         b=b, N=N, qCut=qCut,
         envExc=envE, envDelta=envD,
-        excTabs=excTabs_p, nearTabs=nearTabs_p, p1Tabs=p1Tabs_p,
+        excTabs=excTabs_p, nearTabs=nearTabs_p, p1Tabs=p1Tabs_p, covCerts=covCerts,
         deltaCands=deltaCands_p, intervals=ivs_p,
     )
     if verbose:
@@ -1268,11 +1432,15 @@ def fmt_q(x: Fraction) -> str:
 
 def fmt_chernoff(ch) -> str:
     return (f"⟨{ch['mode']}, {fmt_q(ch['t'])}, {ch['sM']}, {ch['jE']}, "
-            f"{fmt_q(ch['mSm'])}, {fmt_q(ch['m6'])}, {fmt_q(ch['m7'])}, "
+            f"{fmt_q(ch['mSm'])}, {fmt_q(ch['m4'])}, {fmt_q(ch['m6'])}, {fmt_q(ch['m7'])}, "
             f"{fmt_q(ch['m8'])}, {fmt_q(ch['m9'])}, {fmt_q(ch['negVal'])}, {fmt_q(ch['val'])}⟩")
 
+def fmt_ucell(c) -> str:
+    n4s = "none" if c[0] is None else f"some {c[0]}"
+    return f"({n4s}, {c[1]}, {c[2]}, {c[3]}, {c[4]})"
+
 def fmt_env(env) -> str:
-    cells_s = ", ".join(f"({c[0]}, {c[1]}, {c[2]}, {c[3]})" for c in env['cells'])
+    cells_s = ", ".join(fmt_ucell(c) for c in env['cells'])
     pW_s = ", ".join(fmt_q(x) for x in env['pW'])
     pWLo_s = ", ".join(fmt_q(x) for x in env['pWLo'])
     cP_s = ", ".join(fmt_q(x) for x in env['cellP'])
@@ -1287,6 +1455,8 @@ def fmt_env(env) -> str:
             f"  pWLo := [{pWLo_s}]\n"
             f"  pSmHi := {fmt_q(env['pSmHi'])}\n"
             f"  pSmLo := {fmt_q(env['pSmLo'])}\n"
+            f"  pSm3Hi := {fmt_q(env['pSm3Hi'])}\n"
+            f"  pSm3Lo := {fmt_q(env['pSm3Lo'])}\n"
             f"  tail := {fmt_q(env['tail'])}\n"
             f"  cells := [{cells_s}]\n"
             f"  cellP := [{cP_s}]\n"
@@ -1305,18 +1475,15 @@ def fmt_hinge_tab(tab) -> str:
 def fmt_dc(dc) -> str:
     return (f"{{\n"
             f"  cellIdx := {dc['cellIdx']}\n"
-            f"  pLo := {fmt_q(dc['pLo'])}\n"
-            f"  z0 := {fmt_q(dc['z0'])}\n"
             f"  rEff := {fmt_q(dc['rEff'])}\n"
-            f"  m0 := {fmt_q(dc['m0'])}\n"
-            f"  mNet := {fmt_q(dc['mNet'])}\n"
-            f"  eP := {fmt_chernoff(dc['eP'])}\n"
-            f"  eZ := {fmt_chernoff(dc['eZ'])}\n"
             f"  pCut := {fmt_chernoff(dc['pCut'])}\n"
             f"}}")
 
+def fmt_cov_cert(cc) -> str:
+    return f"⟨{fmt_q(cc['thr'])}, {fmt_chernoff(cc['cert'])}⟩"
+
 def fmt_iv(iv) -> str:
-    chs = ", ".join("none" if j is None else f"some {j}" for j in iv['candChoices'])
+    chs = ", ".join("[" + ", ".join(str(j) for j in ch_list) + "]" for ch_list in iv['candChoices'])
     ub = "true" if iv['useBellman'] else "false"
     um = "true" if iv['useMulDelta'] else "false"
     return (f"{{\n"
@@ -1330,7 +1497,6 @@ def fmt_iv(iv) -> str:
             f"  bLo := {fmt_q(iv['bLo'])}\n"
             f"  bHi := {fmt_q(iv['bHi'])}\n"
             f"  rCap := {fmt_q(iv['rCap'])}\n"
-            f"  covCap := {fmt_q(iv['covCap'])}\n"
             f"  jDel := {iv['jDel']}\n"
             f"  candChoices := [{chs}]\n"
             f"}}")
@@ -1367,21 +1533,25 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
         "set_option Elab.async false", "",
     ]
 
-    def hinge_lines(lst: str, var: int, n_tabs: int):
-        """The check of the hinge-table list `lst` (`var` 0 or 1) against `envExc`: by cell ranges for one table."""
-        stmt = f"{lst}.all (checkHingeTable {D} {H} {b} {K} {A} {var} envExc_{tag}) = true"
+    def hinge_lines(lst: str, var: int, n_tabs: int, is_prob: bool = False):
+        """The check of a table list `lst` (`var` 0 or 1) against `envExc`: by cell ranges for one table."""
+        chk_tab = "checkProbTable" if is_prob else "checkHingeTable"
+        chk_cells = "checkProbCells" if is_prob else "checkHingeCells"
+        chk_app = "checkProbCells_append" if is_prob else "checkHingeCells_append"
+        chk_one = "probTables_one_of_cells" if is_prob else "hingeTables_one_of_cells"
+        stmt = f"{lst}.all ({chk_tab} {D} {H} {b} {K} {A} {var} envExc_{tag}) = true"
         if n_tabs != 1:
             return [f"theorem {lst}_ok : {stmt} := by decide +kernel"]
         tab = f"({lst}.getD 0 ⟨0, []⟩)"
         lines, pf = [], None
         for pi, (lo, hi) in enumerate(cell_parts):
             nm = f"{lst}_c{pi}"
-            lines.append(f"theorem {nm} : checkHingeCells {D} {H} {b} {K} {A} {var} envExc_{tag} {tab} {lo} {hi - lo} "
+            lines.append(f"theorem {nm} : {chk_cells} {D} {H} {b} {K} {A} {var} envExc_{tag} {tab} {lo} {hi - lo} "
                          f"= true := by decide +kernel")
-            pf = nm if pf is None else f"(checkHingeCells_append {pf} {nm})"
+            pf = nm if pf is None else f"({chk_app} {pf} {nm})"
         lines += [
             f"theorem {lst}_ok : {stmt} :=",
-            f"  hingeTables_one_of_cells {n_cells} (by decide +kernel) (by decide +kernel) (by decide +kernel)",
+            f"  {chk_one} {n_cells} (by decide +kernel) (by decide +kernel) (by decide +kernel)",
             f"    {pf}",
         ]
         return lines
@@ -1418,6 +1588,9 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
     p1_concat = " ++ ".join(f"p1Tabs_{tag}_{ci}" for ci in range(len(p1_chunks)))
     data_lines.append(f"def p1Tabs_{tag} : List HingeTableCert := {p1_concat}\n")
 
+    cov_body = ",\n  ".join(fmt_cov_cert(cc) for cc in cert['covCerts'])
+    data_lines.append(f"def covCerts_{tag} : List CovCellCert := [\n  {cov_body}]\n")
+
     for ci, ch in enumerate(dc_chunks):
         body = ",\n".join(fmt_dc(dc) for dc in ch)
         data_lines.append(f"def deltaCands_{tag}_{ci} : List DeltaCandCert := [\n{body}]\n")
@@ -1427,7 +1600,15 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
     for ci, ch in enumerate(iv_chunks):
         body = ",\n".join(fmt_iv(iv) for iv in ch)
         data_lines.append(f"def intervals_{tag}_{ci} : List IntervalCert := [\n{body}]\n")
-    iv_concat = " ++ ".join(f"intervals_{tag}_{ci}" for ci in range(len(iv_chunks)))
+    # Keep the proof and the corresponding expression at logarithmic depth.
+    def combine(parts, op):
+        if len(parts) == 1:
+            return parts[0]
+        mid = len(parts) // 2
+        return op(combine(parts[:mid], op), combine(parts[mid:], op))
+
+    iv_concat = combine([f"intervals_{tag}_{ci}" for ci in range(len(iv_chunks))],
+                        lambda a, b: f"({a} ++ {b})")
     data_lines.append(f"def intervals_{tag} : List IntervalCert := {iv_concat}\n")
 
     data_lines.append(
@@ -1438,6 +1619,7 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
         f"  excTabs := excTabs_{tag}\n"
         f"  nearTabs := nearTabs_{tag}\n"
         f"  p1Tabs := p1Tabs_{tag}\n"
+        f"  covCerts := covCerts_{tag}\n"
         f"  deltaCands := deltaCands_{tag}\n"
         f"  intervals := intervals_{tag}\n"
     )
@@ -1468,13 +1650,30 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
     with open(os.path.join(out_dir, "UEnv.lean"), "w") as f:
         f.write("\n".join(env_lines) + "\n")
 
-    submods = [f"{mod_prefix}.UData", f"{mod_prefix}.UEnv"]
+    submods = [f"{mod_prefix}.UData", f"{mod_prefix}.UEnv", f"{mod_prefix}.UCov"]
+
+    # 2a. UCov.lean (checkCovCerts for covCerts, chunked by cell ranges)
+    cov_body_lines, cov_pf = [], None
+    for pi, (lo, hi) in enumerate(cell_parts):
+        nm = f"covCerts_{tag}_c{pi}"
+        cov_body_lines.append(
+            f"theorem {nm} : checkCovCells {D} {H} {b} {K} {A} envExc_{tag} covCerts_{tag} {lo} {hi - lo} = true := by decide +kernel"
+        )
+        cov_pf = nm if cov_pf is None else f"(checkCovCells_append {cov_pf} {nm})"
+    cov_body_lines += [
+        f"theorem covCerts_{tag}_ok : checkCovCerts {D} {H} {b} {K} {A} envExc_{tag} covCerts_{tag} = true :=",
+        f"  checkCovCerts_of_cells {n_cells} (by decide +kernel) (by decide +kernel)",
+        f"    {cov_pf}",
+    ]
+    cov_lines = cert_header + cov_body_lines + ["", "end leanSphincs.Security.Unified"]
+    with open(os.path.join(out_dir, "UCov.lean"), "w") as f:
+        f.write("\n".join(cov_lines) + "\n")
 
     # 2b. UNear{ci}.lean
     for ci, ch in enumerate(near_chunks):
         mname = f"UNear{ci}"
         submods.append(f"{mod_prefix}.{mname}")
-        lines = cert_header + hinge_lines(f"nearTabs_{tag}_{ci}", 1, len(ch)) + ["", "end leanSphincs.Security.Unified"]
+        lines = cert_header + hinge_lines(f"nearTabs_{tag}_{ci}", 0, len(ch)) + ["", "end leanSphincs.Security.Unified"]
         with open(os.path.join(out_dir, f"{mname}.lean"), "w") as f:
             f.write("\n".join(lines) + "\n")
 
@@ -1482,7 +1681,7 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
     for ci, ch in enumerate(p1_chunks):
         mname = f"UP1_{ci}"
         submods.append(f"{mod_prefix}.{mname}")
-        lines = cert_header + hinge_lines(f"p1Tabs_{tag}_{ci}", 0, len(ch)) + ["", "end leanSphincs.Security.Unified"]
+        lines = cert_header + hinge_lines(f"p1Tabs_{tag}_{ci}", 0, len(ch), is_prob=True) + ["", "end leanSphincs.Security.Unified"]
         with open(os.path.join(out_dir, f"{mname}.lean"), "w") as f:
             f.write("\n".join(lines) + "\n")
 
@@ -1516,7 +1715,7 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
         mname = f"UIvs{mi}"
         submods.append(f"{mod_prefix}.{mname}")
         lines = cert_header + [
-            f"theorem intervals_{tag}_{ci}_ok : intervals_{tag}_{ci}.all (checkInterval {D} {V} {H} {b} {K} {A} {N} envExc_{tag} envDelta_{tag} excTabs_{tag} nearTabs_{tag} p1Tabs_{tag} deltaCands_{tag}) = true := by decide +kernel"
+            f"theorem intervals_{tag}_{ci}_ok : intervals_{tag}_{ci}.all (checkInterval {D} {V} {H} {b} {K} {A} {N} envExc_{tag} envDelta_{tag} excTabs_{tag} nearTabs_{tag} p1Tabs_{tag} covCerts_{tag} deltaCands_{tag}) = true := by decide +kernel"
             for ci in cis] + ["", "end leanSphincs.Security.Unified"]
         with open(os.path.join(out_dir, f"{mname}.lean"), "w") as f:
             f.write("\n".join(lines) + "\n")
@@ -1532,7 +1731,8 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
     near_all_pf = fold_append([f"nearTabs_{tag}_{ci}_ok" for ci in range(len(near_chunks))])
     p1_all_pf = fold_append([f"p1Tabs_{tag}_{ci}_ok" for ci in range(len(p1_chunks))])
     dc_all_pf = fold_append([f"deltaCands_{tag}_{ci}_ok" for ci in range(len(dc_chunks))])
-    iv_all_pf = fold_append([f"intervals_{tag}_{ci}_ok" for ci in range(len(iv_chunks))])
+    iv_all_pf = combine([f"intervals_{tag}_{ci}_ok" for ci in range(len(iv_chunks))],
+                        lambda a, b: f"(list_all_append {a} {b})")
 
     check_lines = ["module", ""] + [f"public import {m}" for m in submods] + [
         "", "@[expose] public section", "",
@@ -1544,6 +1744,7 @@ def emit_unified_lean(cert, out_dir: str, mod_prefix: str, tag: str, cover_info)
         f"    {exc_all_pf}",
         f"    {near_all_pf}",
         f"    {p1_all_pf}",
+        f"    covCerts_{tag}_ok",
         f"    {dc_all_pf}",
         f"    cover_{tag}_ok",
         f"    {iv_all_pf}",
@@ -1568,10 +1769,10 @@ and those of the final verification.
 
 Each kept subtree is proved by the unified Monotone-Poissonization + Cell-Thinning + Bellman checker
 (`checkUnifiedCert`, `Checkers/Unified.lean`):
-- `H30/B30.lean` (`r = 30`, 32,050,000 signatures) covers the full budget range `1 ≤ x < 2^159` in a
-  single unified certificate (`UCheck`, importing `UData`, `UEnv`, `UNear*`, `UP1_*`, `UExc*`, `UCands*`,
-  `UIvs*`).
-- `H30/B20.lean` (`r = 20`, 126,300 signatures) covers `1 ≤ x ≤ qCut` (`qCut ≈ 0.99 · 2^158`) in its unified
+- `H30/B30.lean` (`r = 30`, 33,935,679 signatures) covers the full budget range `1 ≤ x < 2^159` in a
+  single unified certificate (`UCheck`, importing `UData`, `UEnv`, `UCov`, `UNear*`, `UP1_*`, `UExc*`,
+  `UCands*`, `UIvs*`).
+- `H30/B20.lean` (`r = 20`, 129,725 signatures) covers `1 ≤ x ≤ qCut` (`qCut ≈ 0.99 · 2^158`) in its unified
   certificate (`UCheck`) and closes `[qCut + 1, 2^159]` with one heavy cover (`HeavyCoverData`,
   `HeavyCover`, checked with cushion `K = 1`). -/
 """
@@ -1604,23 +1805,23 @@ namespace leanSphincs.LifetimesH30
 
 open Security ForsPotential
 
-/-- Every instance kept, 32,050,000 signatures. -/
+/-- Every instance kept, 33,935,679 signatures. -/
 theorem kept30_bits (P : Params) (hb0 : 0 < keptHeight topLayer) (hD : digestBits = 160)
     (hv : numChains ≤ 40) (hnb : EncodingCode.neighborBound + 1 = 1561)
     (hH : totalHeight = 30) (hb : subtreeHeight = 30) (hk : forsTrees = 17) (ha : forsHeight = 10)
-    (hV : verifierHashCalls = 900) (hN : signatureLimit = 32050000) :
+    (hV : verifierHashCalls = 900) (hN : signatureLimit = 33935679) :
     SecurityBits P 159 902 := by
-  have h := @det_bitsUnifiedFull P hb0 160 40 30 30 17 10 32050000 hD hv (by decide) hnb hH hb hk ha hN
+  have h := @det_bitsUnifiedFull P hb0 160 40 30 30 17 10 33935679 hD hv (by decide) hnb hH hb hk ha hN
     (by omega) Unified.cert_h30_b30 Unified.cert_h30_b30_ok (by decide)
   rwa [hV] at h
 
-/-- The instances below 2^20 (2^10 of the 2^20 leaves of the top layer), 126,300 signatures. -/
+/-- The instances below 2^20 (2^10 of the 2^20 leaves of the top layer), 129,725 signatures. -/
 theorem kept20_bits (P : Params) (hb0 : 0 < keptHeight topLayer) (hD : digestBits = 160)
     (hv : numChains ≤ 40) (hnb : EncodingCode.neighborBound + 1 = 1561)
     (hH : totalHeight = 30) (hb : subtreeHeight = 20) (hk : forsTrees = 17) (ha : forsHeight = 10)
-    (hV : verifierHashCalls = 900) (hN : signatureLimit = 126300) :
+    (hV : verifierHashCalls = 900) (hN : signatureLimit = 129725) :
     SecurityBits P 159 902 := by
-  have h := @det_bitsUnified P hb0 160 40 30 20 17 10 126300 hD hv (by decide) hnb hH hb hk ha hN
+  have h := @det_bitsUnified P hb0 160 40 30 20 17 10 129725 hD hv (by decide) hnb hH hb hk ha hN
     (by omega) Unified.cert_h30_b20 Unified.cert_h30_b20_ok [] [H0.coverh_h30_b20_0] H0.covers_h30_b20_ok
   rwa [hV] at h
 
@@ -1692,7 +1893,7 @@ def regen(root: str, jobs: int):
 
     total_files = 4 + sum(n for _, n, _, _ in results)
     for label, n, dt, wm in results:
-        extra = f" (wm={wm:+.6f})" if label.startswith("unified") else ""
+        extra = f" (wm={wm:+.9g})" if label.startswith("unified") else ""
         print(f"  {label}: {n} files in {dt:.1f}s{extra}", flush=True)
     print(f"written {total_files} files under {root} in {time.time() - t0:.1f}s wall", flush=True)
 

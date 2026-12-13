@@ -5,9 +5,9 @@ public import Proof.Adaptive.Interface
 @[expose] public section
 
 /-! The numbers of the adaptive signing bound: a certificate for each key, over `limit + 1`
-signatures (`CertificateN`). Each `T` is the least for which such numbers exist: the main inequality
+signatures (`CertificateN`). For the chosen `z`, the main inequality
 asks `(T + 1) log z ≥ log ((N + 1) Mg z Mc³) + 160 log 2` (up to the room `2^-180`), whose right
-side over `log z` is at least 277,979.17 for the standard users and 287,976.85 for the automated
+side over `log z` is about 278,035 for the standard users and 288,094 for the automated
 users. -/
 
 open ENNReal
@@ -62,9 +62,9 @@ theorem certificateN_of_real {rg rc z Mg Mc : ℝ} {T N : ℕ} (hrg0 : 0 ≤ rg)
     exact key
 
 set_option exponentiation.threshold 600 in
-/-- The standard users: 277,979 search queries over 126,301 signatures, at `z = 2062 / 2061`. -/
+/-- The standard users: 278,035 search queries over 129,726 signatures, at `z = 2062 / 2061`. -/
 theorem certificateN_standard :
-    CertificateN (1 - ((2 : ℝ≥0∞) ^ 10)⁻¹) rejectShare 277_979 126_300 := by
+    CertificateN (1 - ((2 : ℝ≥0∞) ^ 10)⁻¹) rejectShare 278_035 129_725 := by
   have hg : (1 - ((2 : ℝ≥0∞) ^ 10)⁻¹) = ENNReal.ofReal (1 - (2 ^ 10)⁻¹) := by
     simp (disch := positivity) only [ENNReal.ofReal_sub, ENNReal.ofReal_one,
       ENNReal.ofReal_inv_of_pos, ENNReal.ofReal_pow, ENNReal.ofReal_ofNat]
@@ -74,11 +74,11 @@ theorem certificateN_standard :
       125972793046681035974195194726613662267443139)
     (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
     (by norm_num) (by norm_num) (by norm_num) ?_
-  refine real_mainN (L := 36457984489556832937614672090997109601865990427920169988859)
+  refine real_mainN (L := 37463890313615420536858574536244614631437746540786922991843)
     (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
     ?_ ?_ ?_ ?_ (by norm_num)
   · exact le_pow_of_nat (a := 2061) (b := 2062)
-      (c := 36457984489556832937614672090997109601865990427920169988859) (by norm_num) (by norm_num)
+      (c := 37463890313615420536858574536244614631437746540786922991843) (by norm_num) (by norm_num)
       (by norm_num) (by decide +kernel)
   · exact pow_le_of_nat (a := 2061) (b := 2062) (by norm_num) (by norm_num) (by decide +kernel)
   · exact pow_le_tiny (c := 351571) (d := 351744) 11 21 (by norm_num) (by norm_num) rfl
@@ -88,9 +88,9 @@ theorem certificateN_standard :
       (by norm_num) (by decide +kernel)
 
 set_option exponentiation.threshold 600 in
-/-- The automated users: 287,976 search queries over 32,050,001 signatures, at `z = 2061 / 2060`. -/
+/-- The automated users: 288,094 search queries over 33,935,680 signatures, at `z = 2061 / 2060`. -/
 theorem certificateN_automated :
-    CertificateN (1 - ((2 : ℝ≥0∞) ^ 0)⁻¹) rejectShare 287_976 32_050_000 := by
+    CertificateN (1 - ((2 : ℝ≥0∞) ^ 0)⁻¹) rejectShare 288_094 33_935_679 := by
   have hg : (1 - ((2 : ℝ≥0∞) ^ 0)⁻¹) = ENNReal.ofReal 0 := by simp
   rw [hg, rejectShare_eq]
   refine certificateN_of_real (z := 2061 / 2060) (Mg := 2061 / 2060)
@@ -98,11 +98,11 @@ theorem certificateN_automated :
       246286067602702013209101020808683586215004193)
     (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
     (by norm_num) (by norm_num) (by norm_num) ?_
-  refine real_mainN (L := 4980835537697927161527038221623821684286769926708461649920758)
+  refine real_mainN (L := 5274598186045209783393498807735216855587344107765174608297167)
     (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
     ?_ ?_ ?_ ?_ (by norm_num)
   · exact le_pow_of_nat (a := 2060) (b := 2061)
-      (c := 4980835537697927161527038221623821684286769926708461649920758) (by norm_num)
+      (c := 5274598186045209783393498807735216855587344107765174608297167) (by norm_num)
       (by norm_num) (by norm_num) (by decide +kernel)
   · exact pow_le_of_nat (a := 2060) (b := 2061) (by norm_num) (by norm_num) (by decide +kernel)
   · rw [zero_mul, zero_pow (by norm_num)]

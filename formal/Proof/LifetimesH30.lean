@@ -15,23 +15,23 @@ namespace leanSphincs.LifetimesH30
 
 open Security ForsPotential
 
-/-- Every instance kept, 32,050,000 signatures. -/
+/-- Every instance kept, 33,935,679 signatures. -/
 theorem kept30_bits (P : Params) (hb0 : 0 < keptHeight topLayer) (hD : digestBits = 160)
     (hv : numChains ≤ 40) (hnb : EncodingCode.neighborBound + 1 = 1561)
     (hH : totalHeight = 30) (hb : subtreeHeight = 30) (hk : forsTrees = 17) (ha : forsHeight = 10)
-    (hV : verifierHashCalls = 900) (hN : signatureLimit = 32050000) :
+    (hV : verifierHashCalls = 900) (hN : signatureLimit = 33935679) :
     SecurityBits P 159 902 := by
-  have h := @det_bitsUnifiedFull P hb0 160 40 30 30 17 10 32050000 hD hv (by decide) hnb hH hb hk ha hN
+  have h := @det_bitsUnifiedFull P hb0 160 40 30 30 17 10 33935679 hD hv (by decide) hnb hH hb hk ha hN
     (by omega) Unified.cert_h30_b30 Unified.cert_h30_b30_ok (by decide)
   rwa [hV] at h
 
-/-- The instances below 2^20 (2^10 of the 2^20 leaves of the top layer), 126,300 signatures. -/
+/-- The instances below 2^20 (2^10 of the 2^20 leaves of the top layer), 129,725 signatures. -/
 theorem kept20_bits (P : Params) (hb0 : 0 < keptHeight topLayer) (hD : digestBits = 160)
     (hv : numChains ≤ 40) (hnb : EncodingCode.neighborBound + 1 = 1561)
     (hH : totalHeight = 30) (hb : subtreeHeight = 20) (hk : forsTrees = 17) (ha : forsHeight = 10)
-    (hV : verifierHashCalls = 900) (hN : signatureLimit = 126300) :
+    (hV : verifierHashCalls = 900) (hN : signatureLimit = 129725) :
     SecurityBits P 159 902 := by
-  have h := @det_bitsUnified P hb0 160 40 30 20 17 10 126300 hD hv (by decide) hnb hH hb hk ha hN
+  have h := @det_bitsUnified P hb0 160 40 30 20 17 10 129725 hD hv (by decide) hnb hH hb hk ha hN
     (by omega) Unified.cert_h30_b20 Unified.cert_h30_b20_ok [] [H0.coverh_h30_b20_0] H0.covers_h30_b20_ok
   rwa [hV] at h
 

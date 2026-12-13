@@ -10,7 +10,13 @@ set_option maxRecDepth 1000000
 set_option maxHeartbeats 0
 set_option Elab.async false
 
-theorem intervals_h30_b20_16_ok : intervals_h30_b20_16.all (checkInterval 160 40 30 20 17 10 126300 envExc_h30_b20 envDelta_h30_b20 excTabs_h30_b20 nearTabs_h30_b20 p1Tabs_h30_b20 deltaCands_h30_b20) = true := by decide +kernel
-theorem intervals_h30_b20_17_ok : intervals_h30_b20_17.all (checkInterval 160 40 30 20 17 10 126300 envExc_h30_b20 envDelta_h30_b20 excTabs_h30_b20 nearTabs_h30_b20 p1Tabs_h30_b20 deltaCands_h30_b20) = true := by decide +kernel
+theorem intervals_h30_b20_64_ok : intervals_h30_b20_64.all (checkInterval 160 40 30 20 17 10 129725 envExc_h30_b20 envDelta_h30_b20 excTabs_h30_b20 nearTabs_h30_b20 p1Tabs_h30_b20 covCerts_h30_b20 deltaCands_h30_b20) = true := by decide +kernel
+theorem intervals_h30_b20_65_ok : intervals_h30_b20_65.all (checkInterval 160 40 30 20 17 10 129725 envExc_h30_b20 envDelta_h30_b20 excTabs_h30_b20 nearTabs_h30_b20 p1Tabs_h30_b20 covCerts_h30_b20 deltaCands_h30_b20) = true := by decide +kernel
+theorem intervals_h30_b20_66_ok : intervals_h30_b20_66.all (checkInterval 160 40 30 20 17 10 129725 envExc_h30_b20 envDelta_h30_b20 excTabs_h30_b20 nearTabs_h30_b20 p1Tabs_h30_b20 covCerts_h30_b20 deltaCands_h30_b20) = true := by decide +kernel
+theorem intervals_h30_b20_67_ok : intervals_h30_b20_67.all (checkInterval 160 40 30 20 17 10 129725 envExc_h30_b20 envDelta_h30_b20 excTabs_h30_b20 nearTabs_h30_b20 p1Tabs_h30_b20 covCerts_h30_b20 deltaCands_h30_b20) = true := by decide +kernel
+theorem intervals_h30_b20_68_ok : intervals_h30_b20_68.all (checkInterval 160 40 30 20 17 10 129725 envExc_h30_b20 envDelta_h30_b20 excTabs_h30_b20 nearTabs_h30_b20 p1Tabs_h30_b20 covCerts_h30_b20 deltaCands_h30_b20) = true := by decide +kernel
+theorem intervals_h30_b20_69_ok : intervals_h30_b20_69.all (checkInterval 160 40 30 20 17 10 129725 envExc_h30_b20 envDelta_h30_b20 excTabs_h30_b20 nearTabs_h30_b20 p1Tabs_h30_b20 covCerts_h30_b20 deltaCands_h30_b20) = true := by decide +kernel
+theorem intervals_h30_b20_70_ok : intervals_h30_b20_70.all (checkInterval 160 40 30 20 17 10 129725 envExc_h30_b20 envDelta_h30_b20 excTabs_h30_b20 nearTabs_h30_b20 p1Tabs_h30_b20 covCerts_h30_b20 deltaCands_h30_b20) = true := by decide +kernel
+theorem intervals_h30_b20_71_ok : intervals_h30_b20_71.all (checkInterval 160 40 30 20 17 10 129725 envExc_h30_b20 envDelta_h30_b20 excTabs_h30_b20 nearTabs_h30_b20 p1Tabs_h30_b20 covCerts_h30_b20 deltaCands_h30_b20) = true := by decide +kernel
 
 end leanSphincs.Security.Unified

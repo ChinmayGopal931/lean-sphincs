@@ -14,17 +14,34 @@ namespace leanSphincs.Security.Unified
 
 open leanSphincs.Base.H0 leanSphincs.Security.H0
 
-/-- A big-count cell `(n5, n6, n7, n8)`. -/
-abbrev UCell := ℕ × ℕ × ℕ × ℕ
+/-- A big-count cell `(n4?, n5, n6, n7, n8)`. When `n4? = none`, counts `{0..4}` are pooled in `pSm`;
+when `n4? = some k4`, exact `k4` bins have count `4` and `{0..3}` are pooled in `pSm3`. -/
+abbrev UCell := Option ℕ × ℕ × ℕ × ℕ × ℕ
 
-def cellSumQ (c : UCell) : ℕ := c.1 + c.2.1 + c.2.2.1 + c.2.2.2
+def defUCell : UCell := (none, 0, 0, 0, 0)
+
+def n4OfQ (c : UCell) : ℕ := c.1.getD 0
+
+def smCutQ (c : UCell) : ℕ := if c.1.isSome then 4 else 5
+
+def cellSumQ (c : UCell) : ℕ := n4OfQ c + c.2.1 + c.2.2.1 + c.2.2.2.1 + c.2.2.2.2
 
 /-- `O(k)` kernel-fast binomial coefficient `n.choose k` via `descFactorial`. -/
 def chooseFast (n k : ℕ) : ℕ := n.descFactorial k / k.factorial
 
 def cellCountQ (M : ℕ) (c : UCell) : ℕ :=
-  chooseFast M c.1 * chooseFast (M - c.1) c.2.1 * chooseFast (M - c.1 - c.2.1) c.2.2.1 *
-    chooseFast (M - c.1 - c.2.1 - c.2.2.1) c.2.2.2
+  let n4 := n4OfQ c
+  chooseFast M n4 * chooseFast (M - n4) c.2.1 * chooseFast (M - n4 - c.2.1) c.2.2.1 *
+    chooseFast (M - n4 - c.2.1 - c.2.2.1) c.2.2.2.1 *
+    chooseFast (M - n4 - c.2.1 - c.2.2.1 - c.2.2.2.1) c.2.2.2.2
+
+/-- Two cells are provably disjoint if their `(n5, n6, n7, n8)` counts differ, or both split `n4` at different values. -/
+def cellDisjoint (c₁ c₂ : UCell) : Bool :=
+  c₁.2 != c₂.2 || (match c₁.1, c₂.1 with | some a, some b => a != b | _, _ => false)
+
+def checkCellsDisjoint : List UCell → Bool
+  | [] => true
+  | c :: rest => rest.all (cellDisjoint c) && checkCellsDisjoint rest
 
 /-- Rounded-up binary exponentiation `x ^ e` (valid for `0 ≤ x`, fuel `bits` ≥ `log2 e + 1`). -/
 def powUpGo (P : ℕ) : ℕ → ℚ → ℕ → ℚ
@@ -99,6 +116,8 @@ structure PoisEnvCert where
   pWLo : List ℚ       -- length 10: lower bounds on `poisW mu n` for `n = 0..9`
   pSmHi : ℚ
   pSmLo : ℚ
+  pSm3Hi : ℚ          -- upper bound on `∑_{n<4} poisW mu n`
+  pSm3Lo : ℚ          -- lower bound on `∑_{n<4} poisW mu n`
   tail : ℚ            -- Stirling upper bound on `Pr[Pois(2^b * mu) < N + kMax]`
   cells : List UCell
   cellP : List ℚ      -- upper bounds on `cellProb mu c`
@@ -109,17 +128,25 @@ structure PoisEnvCert where
   restP : ℚ           -- upper bound on `2^D * restPrice`
   restC : ℚ           -- upper bound on `2^D * restNear`
 
+def envPSmHi (env : PoisEnvCert) (c : UCell) : ℚ :=
+  if c.1.isSome then env.pSm3Hi else env.pSmHi
+
+def envPSmLo (env : PoisEnvCert) (c : UCell) : ℚ :=
+  if c.1.isSome then env.pSm3Lo else env.pSmLo
+
 /-- Precomputed per-cell conditional mean upper/lower bounds. -/
 def cellMeanHi (D H b k a var : ℕ) (env : PoisEnvCert) (c : UCell) : ℚ :=
-  let sm := ((List.range 5).map fun n => (env.pW.getD n 0 / env.pSmLo) * varM1Hi D H k a var n).sum
-  (c.1 : ℚ) * varM1Hi D H k a var 5 + (c.2.1 : ℚ) * varM1Hi D H k a var 6 +
-    (c.2.2.1 : ℚ) * varM1Hi D H k a var 7 + (c.2.2.2 : ℚ) * varM1Hi D H k a var 8 +
+  let sm := ((List.range (smCutQ c)).map fun n => (env.pW.getD n 0 / envPSmLo env c) * varM1Hi D H k a var n).sum
+  (n4OfQ c : ℚ) * varM1Hi D H k a var 4 +
+    (c.2.1 : ℚ) * varM1Hi D H k a var 5 + (c.2.2.1 : ℚ) * varM1Hi D H k a var 6 +
+    (c.2.2.2.1 : ℚ) * varM1Hi D H k a var 7 + (c.2.2.2.2 : ℚ) * varM1Hi D H k a var 8 +
     ((2 ^ b - cellSumQ c : ℕ) : ℚ) * sm
 
 def cellMeanLo (D H b k a var : ℕ) (env : PoisEnvCert) (c : UCell) : ℚ :=
-  let sm := ((List.range 5).map fun n => (env.pWLo.getD n 0 / env.pSmHi) * varM1Lo D H k a var n).sum
-  (c.1 : ℚ) * varM1Lo D H k a var 5 + (c.2.1 : ℚ) * varM1Lo D H k a var 6 +
-    (c.2.2.1 : ℚ) * varM1Lo D H k a var 7 + (c.2.2.2 : ℚ) * varM1Lo D H k a var 8 +
+  let sm := ((List.range (smCutQ c)).map fun n => (env.pWLo.getD n 0 / envPSmHi env c) * varM1Lo D H k a var n).sum
+  (n4OfQ c : ℚ) * varM1Lo D H k a var 4 +
+    (c.2.1 : ℚ) * varM1Lo D H k a var 5 + (c.2.2.1 : ℚ) * varM1Lo D H k a var 6 +
+    (c.2.2.2.1 : ℚ) * varM1Lo D H k a var 7 + (c.2.2.2.2 : ℚ) * varM1Lo D H k a var 8 +
     ((2 ^ b - cellSumQ c : ℕ) : ℚ) * sm
 
 /-- Verify a `PoisEnvCert`. -/
@@ -159,24 +186,29 @@ def checkPoisEnv (D H b k a N : ℕ) (env : PoisEnvCert) : Bool :=
   decide (env.pWLo.getD 0 0 * expUp env.mu env.sExp 128 ≤ 1) &&
   ((List.range 9).all fun n =>
     decide (((n + 1 : ℕ) : ℚ) * env.pWLo.getD (n + 1) 0 ≤ env.pWLo.getD n 0 * env.mu)) &&
-  -- Small-count probability sum
+  -- Small-count probability sums (`n < 5` and `n < 4`)
   decide (((List.range 5).map fun n => env.pW.getD n 0).sum ≤ env.pSmHi) &&
   decide (env.pSmLo ≤ ((List.range 5).map fun n => env.pWLo.getD n 0).sum) &&
   decide (0 < env.pSmLo) &&
   decide (env.pSmHi ≤ 1) &&
-  -- Cells distinctness and probability bounds
-  decide (env.cells.Nodup) &&
+  decide (((List.range 4).map fun n => env.pW.getD n 0).sum ≤ env.pSm3Hi) &&
+  decide (env.pSm3Lo ≤ ((List.range 4).map fun n => env.pWLo.getD n 0).sum) &&
+  decide (0 < env.pSm3Lo) &&
+  decide (env.pSm3Hi ≤ 1) &&
+  -- Cells pairwise disjointness and probability bounds
+  checkCellsDisjoint env.cells &&
   decide (env.cellP.length = env.cells.length) &&
   decide (env.cellPLo.length = env.cells.length) &&
   ((List.range env.cells.length).all fun i =>
-    let c := env.cells.getD i (0, 0, 0, 0)
+    let c := env.cells.getD i defUCell
+    let n4 := n4OfQ c
     let cnt : ℚ := (cellCountQ (2 ^ b) c : ℚ)
-    let pHi := cnt * env.pW.getD 5 0 ^ c.1 * env.pW.getD 6 0 ^ c.2.1 *
-      env.pW.getD 7 0 ^ c.2.2.1 * env.pW.getD 8 0 ^ c.2.2.2 *
-      powUpQ 128 env.pSmHi (2 ^ b - cellSumQ c)
-    let pLo := cnt * env.pWLo.getD 5 0 ^ c.1 * env.pWLo.getD 6 0 ^ c.2.1 *
-      env.pWLo.getD 7 0 ^ c.2.2.1 * env.pWLo.getD 8 0 ^ c.2.2.2 *
-      powLoQ 128 env.pSmLo (2 ^ b - cellSumQ c)
+    let pHi := cnt * env.pW.getD 4 0 ^ n4 * env.pW.getD 5 0 ^ c.2.1 * env.pW.getD 6 0 ^ c.2.2.1 *
+      env.pW.getD 7 0 ^ c.2.2.2.1 * env.pW.getD 8 0 ^ c.2.2.2.2 *
+      powUpQ 128 (envPSmHi env c) (2 ^ b - cellSumQ c)
+    let pLo := cnt * env.pWLo.getD 4 0 ^ n4 * env.pWLo.getD 5 0 ^ c.2.1 * env.pWLo.getD 6 0 ^ c.2.2.1 *
+      env.pWLo.getD 7 0 ^ c.2.2.2.1 * env.pWLo.getD 8 0 ^ c.2.2.2.2 *
+      powLoQ 128 (envPSmLo env c) (2 ^ b - cellSumQ c)
     decide (cellSumQ c ≤ 2 ^ b) &&
     decide (0 ≤ env.cellPLo.getD i 0) &&
     decide (env.cellPLo.getD i 0 ≤ pLo) &&
@@ -201,6 +233,7 @@ structure ChernoffCert where
   sM : ℕ          -- squaring steps for `expUp` in MGF
   jE : ℕ          -- series terms for `expLow` in Chernoff denominator / antitone ClassLaw
   mSm : ℚ         -- bound on `smAvg (exp(±t * y_sc))`
+  m4 : ℚ          -- bound on `avgN (exp(±t * y_sc)) 4 0` (used only when `n4OfQ c > 0`)
   m6 : ℚ
   m7 : ℚ
   m8 : ℚ
@@ -208,13 +241,15 @@ structure ChernoffCert where
   negVal : ℚ      -- only used in `mode = 2`: upper bound on `E[(thr - Y)_+]`
   val : ℚ         -- claimed upper bound
 
+def defChernoff : ChernoffCert := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
+
 /-- Quadratic positive MGF upper bound at count `n` (`n ≤ 4` or `var ≠ 0`):
 `1 + t * m1 + ((expUp(t * ymax) - 1 - t * ymax) / ymax^2) * m2`, returning excess above `1`. -/
 def quadPosExcess (D H k a var n sM : ℕ) (t : ℚ) : ℚ :=
   if n = 0 then 0
   else
     let ym := varMax D H k a var n
-    let e := expUp (t * ym) sM 64
+    let e := expUp (t * ym) sM 128
     let a2 := (e - 1 - t * ym) / (ym * ym)
     rup (t * varM1Hi D H k a var n + a2 * varM2Hi D H k a var n) 64
 
@@ -248,6 +283,8 @@ def classLawNegMGF (D H k a n jE : ℕ) (t : ℚ) : ℚ :=
 /-- Check a `ChernoffCert` on cell `c` for variable `var`, threshold `thr`, and `isHinge` flag. -/
 def checkChernoff (D H b k a var : ℕ) (env : PoisEnvCert) (c : UCell) (thr : ℚ) (isHinge : Bool)
     (ch : ChernoffCert) : Bool :=
+  let n4 := n4OfQ c
+  let Ksm := smCutQ c
   decide (0 ≤ ch.val) &&
   if ch.mode = 0 then
     if isHinge then decide (cellMeanHi D H b k a var env c ≤ ch.val)
@@ -259,60 +296,66 @@ def checkChernoff (D H b k a var : ℕ) (env : PoisEnvCert) (c : UCell) (thr : �
       decide (0 ≤ thr) &&
       ((List.range 5).all fun n => decide (ch.t * varMax D H k a var n < (2 : ℚ) ^ ch.sM)) &&
       (if var = 0 then
-        (c.1 = 0 || decide (ch.t * (lawY k 5 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM)) &&
-        (c.2.1 = 0 || decide (ch.t * (lawY k 6 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM)) &&
-        (c.2.2.1 = 0 || decide (ch.t * (lawY k 7 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM)) &&
-        (c.2.2.2 = 0 || decide (ch.t * (lawY k 8 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM))
+        (c.2.1 = 0 || decide (ch.t * (lawY k 5 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM)) &&
+        (c.2.2.1 = 0 || decide (ch.t * (lawY k 6 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM)) &&
+        (c.2.2.2.1 = 0 || decide (ch.t * (lawY k 7 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM)) &&
+        (c.2.2.2.2 = 0 || decide (ch.t * (lawY k 8 0 0 : ℚ) * sc < (2 : ℚ) ^ ch.sM))
       else
-        (c.1 = 0 || decide (ch.t * varMax D H k a var 5 < (2 : ℚ) ^ ch.sM)) &&
-        (c.2.1 = 0 || decide (ch.t * varMax D H k a var 6 < (2 : ℚ) ^ ch.sM)) &&
-        (c.2.2.1 = 0 || decide (ch.t * varMax D H k a var 7 < (2 : ℚ) ^ ch.sM)) &&
-        (c.2.2.2 = 0 || decide (ch.t * varMax D H k a var 8 < (2 : ℚ) ^ ch.sM)))
-    let smEx := ((List.range 5).map fun n =>
-      (env.pW.getD n 0 / env.pSmLo) * quadPosExcess D H k a var n ch.sM ch.t).sum
+        (c.2.1 = 0 || decide (ch.t * varMax D H k a var 5 < (2 : ℚ) ^ ch.sM)) &&
+        (c.2.2.1 = 0 || decide (ch.t * varMax D H k a var 6 < (2 : ℚ) ^ ch.sM)) &&
+        (c.2.2.2.1 = 0 || decide (ch.t * varMax D H k a var 7 < (2 : ℚ) ^ ch.sM)) &&
+        (c.2.2.2.2 = 0 || decide (ch.t * varMax D H k a var 8 < (2 : ℚ) ^ ch.sM)))
+    let smEx := ((List.range Ksm).map fun n =>
+      (env.pW.getD n 0 / envPSmLo env c) * quadPosExcess D H k a var n ch.sM ch.t).sum
+    let b4 := 1 + quadPosExcess D H k a var 4 ch.sM ch.t
     let b6 := if var = 0 then classLawPosMGF D H k a 5 ch.sM ch.t else 1 + quadPosExcess D H k a var 5 ch.sM ch.t
     let b7 := if var = 0 then classLawPosMGF D H k a 6 ch.sM ch.t else 1 + quadPosExcess D H k a var 6 ch.sM ch.t
     let b8 := if var = 0 then classLawPosMGF D H k a 7 ch.sM ch.t else 1 + quadPosExcess D H k a var 7 ch.sM ch.t
     let b9 := if var = 0 then classLawPosMGF D H k a 8 ch.sM ch.t else 1 + quadPosExcess D H k a var 8 ch.sM ch.t
     let mgfProd :=
-      (if c.1 = 0 then 1 else ch.m6 ^ c.1) *
-      (if c.2.1 = 0 then 1 else ch.m7 ^ c.2.1) *
-      (if c.2.2.1 = 0 then 1 else ch.m8 ^ c.2.2.1) *
-      (if c.2.2.2 = 0 then 1 else ch.m9 ^ c.2.2.2) *
+      (if n4 = 0 then 1 else powUpQ 64 ch.m4 n4) *
+      (if c.2.1 = 0 then 1 else ch.m6 ^ c.2.1) *
+      (if c.2.2.1 = 0 then 1 else ch.m7 ^ c.2.2.1) *
+      (if c.2.2.2.1 = 0 then 1 else ch.m8 ^ c.2.2.2.1) *
+      (if c.2.2.2.2 = 0 then 1 else ch.m9 ^ c.2.2.2.2) *
       powUpQ 64 ch.mSm (2 ^ b - cellSumQ c)
     okArgs &&
     decide (0 ≤ ch.mSm) &&
     decide (1 + smEx ≤ ch.mSm) &&
-    (c.1 = 0 || (decide (0 ≤ ch.m6) && decide (b6 ≤ ch.m6))) &&
-    (c.2.1 = 0 || (decide (0 ≤ ch.m7) && decide (b7 ≤ ch.m7))) &&
-    (c.2.2.1 = 0 || (decide (0 ≤ ch.m8) && decide (b8 ≤ ch.m8))) &&
-    (c.2.2.2 = 0 || (decide (0 ≤ ch.m9) && decide (b9 ≤ ch.m9))) &&
+    (n4 = 0 || (decide (0 ≤ ch.m4) && decide (b4 ≤ ch.m4))) &&
+    (c.2.1 = 0 || (decide (0 ≤ ch.m6) && decide (b6 ≤ ch.m6))) &&
+    (c.2.2.1 = 0 || (decide (0 ≤ ch.m7) && decide (b7 ≤ ch.m7))) &&
+    (c.2.2.2.1 = 0 || (decide (0 ≤ ch.m8) && decide (b8 ≤ ch.m8))) &&
+    (c.2.2.2.2 = 0 || (decide (0 ≤ ch.m9) && decide (b9 ≤ ch.m9))) &&
     if isHinge then
       decide (mgfProd ≤ ch.val * ch.t * expLow (ch.t * thr + 1) ch.jE 64)
     else
       decide (mgfProd ≤ ch.val * expLow (ch.t * thr) ch.jE 64)
   else if ch.mode = 2 && isHinge then
-    let smDef := ((List.range 5).map fun n =>
-      (env.pWLo.getD n 0 / env.pSmHi) * quadNegDeficit D H k a var n ch.t).sum
+    let smDef := ((List.range Ksm).map fun n =>
+      (env.pWLo.getD n 0 / envPSmHi env c) * quadNegDeficit D H k a var n ch.t).sum
+    let b4 := 1 - quadNegDeficit D H k a var 4 ch.t
     let b6 := if var = 0 then classLawNegMGF D H k a 5 ch.jE ch.t else 1 - quadNegDeficit D H k a var 5 ch.t
     let b7 := if var = 0 then classLawNegMGF D H k a 6 ch.jE ch.t else 1 - quadNegDeficit D H k a var 6 ch.t
     let b8 := if var = 0 then classLawNegMGF D H k a 7 ch.jE ch.t else 1 - quadNegDeficit D H k a var 7 ch.t
     let b9 := if var = 0 then classLawNegMGF D H k a 8 ch.jE ch.t else 1 - quadNegDeficit D H k a var 8 ch.t
     let mgfProd :=
-      (if c.1 = 0 then 1 else ch.m6 ^ c.1) *
-      (if c.2.1 = 0 then 1 else ch.m7 ^ c.2.1) *
-      (if c.2.2.1 = 0 then 1 else ch.m8 ^ c.2.2.1) *
-      (if c.2.2.2 = 0 then 1 else ch.m9 ^ c.2.2.2) *
+      (if n4 = 0 then 1 else powUpQ 64 ch.m4 n4) *
+      (if c.2.1 = 0 then 1 else ch.m6 ^ c.2.1) *
+      (if c.2.2.1 = 0 then 1 else ch.m7 ^ c.2.2.1) *
+      (if c.2.2.2.1 = 0 then 1 else ch.m8 ^ c.2.2.2.1) *
+      (if c.2.2.2.2 = 0 then 1 else ch.m9 ^ c.2.2.2.2) *
       powUpQ 64 ch.mSm (2 ^ b - cellSumQ c)
     let meanHi := cellMeanHi D H b k a var env c
     decide (0 < ch.t) &&
     decide (0 ≤ thr) &&
     decide (0 ≤ ch.mSm) &&
     decide (1 - smDef ≤ ch.mSm) &&
-    (c.1 = 0 || (decide (0 ≤ ch.m6) && decide (b6 ≤ ch.m6))) &&
-    (c.2.1 = 0 || (decide (0 ≤ ch.m7) && decide (b7 ≤ ch.m7))) &&
-    (c.2.2.1 = 0 || (decide (0 ≤ ch.m8) && decide (b8 ≤ ch.m8))) &&
-    (c.2.2.2 = 0 || (decide (0 ≤ ch.m9) && decide (b9 ≤ ch.m9))) &&
+    (n4 = 0 || (decide (0 ≤ ch.m4) && decide (b4 ≤ ch.m4))) &&
+    (c.2.1 = 0 || (decide (0 ≤ ch.m6) && decide (b6 ≤ ch.m6))) &&
+    (c.2.2.1 = 0 || (decide (0 ≤ ch.m7) && decide (b7 ≤ ch.m7))) &&
+    (c.2.2.2.1 = 0 || (decide (0 ≤ ch.m8) && decide (b8 ≤ ch.m8))) &&
+    (c.2.2.2.2 = 0 || (decide (0 ≤ ch.m9) && decide (b9 ≤ ch.m9))) &&
     decide (0 ≤ ch.negVal) &&
     -- `exp(t * thr - 1) / t * mgfProd ≤ negVal`: split `t * thr ≥ 1` vs `< 1` via `exp(t*thr) / (e * t)`!
     decide (ch.t * thr < (2 : ℚ) ^ ch.sM) &&
@@ -320,38 +363,31 @@ def checkChernoff (D H b k a var : ℕ) (env : PoisEnvCert) (c : UCell) (thr : �
     decide ((if meanHi ≤ thr then 0 else meanHi - thr) + ch.negVal ≤ ch.val)
   else false
 
-/-- A precomputed `bellmanDelta` linear lower bound candidate on a specific cell `c` in `envDelta`. -/
+/-- A precomputed `bellmanDelta` threshold cut `(cellIdx, rEff, pCut)` on `envD.cells[cellIdx]`. -/
 structure DeltaCandCert where
   cellIdx : ℕ
-  pLo : ℚ
-  z0 : ℚ
   rEff : ℚ
-  m0 : ℚ
-  mNet : ℚ
-  eP : ChernoffCert
-  eZ : ChernoffCert
   pCut : ChernoffCert
 
 def checkDeltaCand (D H b k a : ℕ) (envD : PoisEnvCert) (dc : DeltaCandCert) : Bool :=
-  let c := envD.cells.getD dc.cellIdx (0, 0, 0, 0)
-  let wLo := 2 - dc.pLo
-  let pZ1 := cellMeanHi D H b k a 2 envD c / (2 : ℚ) ^ D
+  let c := envD.cells.getD dc.cellIdx defUCell
   decide (dc.cellIdx < envD.cells.length) &&
-  decide (0 ≤ dc.pLo) &&
-  decide (0 < wLo) &&
-  decide (1561 * wLo ≤ dc.z0) &&
-  decide (0 < dc.z0) &&
   decide (1 / (2 : ℚ) ^ 100 ≤ dc.rEff) &&
   decide (dc.rEff ≤ 1) &&
-  decide (0 < dc.m0) &&
-  decide (dc.m0 = wLo / dc.z0) &&
-  decide (dc.rEff / dc.m0 ≤ (2 : ℚ) ^ D) &&
-  decide (0 ≤ dc.mNet) &&
-  checkChernoff D H b k a 0 envD c dc.pLo true dc.eP &&
-  checkChernoff D H b k a 2 envD c dc.z0 true dc.eZ &&
-  checkChernoff D H b k a 0 envD c (2 - dc.rEff) false dc.pCut &&
-  decide (dc.mNet ≤ (wLo - dc.eP.val) / dc.z0 - (wLo / (dc.z0 * dc.z0)) * dc.eZ.val -
-    dc.m0 * (dc.pCut.val + pZ1))
+  decide (((k + 1 : ℕ) : ℚ) * (2 - dc.rEff) ≤ 1561 * dc.rEff) &&
+  decide (((k + 1 : ℕ) : ℚ) * 2 ≤ (2 : ℚ) ^ D) &&
+  decide (1561 * dc.rEff ≤ (2 : ℚ) ^ D) &&
+  checkChernoff D H b k a 0 envD c (2 - dc.rEff) false dc.pCut
+
+/-- Monotone staircase credit for `bellmanDelta` over a cell's chosen `DeltaCandCert` indices. -/
+def staircaseVal (uHi1 : ℚ) (jDel : ℕ) (deltaCands : List DeltaCandCert) (prevExp : ℚ) : List ℕ → ℚ
+  | [] => 0
+  | j :: rest =>
+      let dc := deltaCands.getD j ⟨0, 0, defChernoff⟩
+      let expF := 1 - 1 / expLow (uHi1 * (1561 * dc.rEff)) jDel 64
+      let step := if prevExp ≤ expF then expF - prevExp else 0
+      let keep := if dc.pCut.val ≤ 1 then 1 - dc.pCut.val else 0
+      step * keep + staircaseVal uHi1 jDel deltaCands (if prevExp ≤ expF then expF else prevExp) rest
 
 /-- A precomputed threshold table of `ChernoffCert`s over all cells of `envExc`. -/
 structure HingeTableCert where
@@ -362,16 +398,16 @@ def checkHingeTable (D H b k a var : ℕ) (env : PoisEnvCert) (tab : HingeTableC
   decide (0 ≤ tab.thr) &&
   decide (tab.certs.length = env.cells.length) &&
   ((List.range env.cells.length).all fun i =>
-    checkChernoff D H b k a var env (env.cells.getD i (0, 0, 0, 0)) tab.thr true
-      (tab.certs.getD i ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩))
+    checkChernoff D H b k a var env (env.cells.getD i defUCell) tab.thr true
+      (tab.certs.getD i defChernoff))
 
 /-- The cells `lo, …, lo + n - 1` of `checkHingeTable`. A certificate module checks a table in several
 declarations (`checkHingeCells_append`, `hingeTables_one_of_cells`): the kernel then holds the terms of
 fewer cells at once. -/
 def checkHingeCells (D H b k a var : ℕ) (env : PoisEnvCert) (tab : HingeTableCert) (lo n : ℕ) : Bool :=
   (List.range' lo n).all fun i =>
-    checkChernoff D H b k a var env (env.cells.getD i (0, 0, 0, 0)) tab.thr true
-      (tab.certs.getD i ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩)
+    checkChernoff D H b k a var env (env.cells.getD i defUCell) tab.thr true
+      (tab.certs.getD i defChernoff)
 
 theorem checkHingeCells_append {D H b k a var : ℕ} {env : PoisEnvCert} {tab : HingeTableCert}
     {lo m n : ℕ} (h₁ : checkHingeCells D H b k a var env tab lo m = true)
@@ -395,6 +431,72 @@ theorem hingeTables_one_of_cells {D H b k a var : ℕ} {env : PoisEnvCert} {l : 
     unfold checkHingeCells at h
     rw [h0, h, Bool.true_and]
 
+def checkProbTable (D H b k a var : ℕ) (env : PoisEnvCert) (tab : HingeTableCert) : Bool :=
+  decide (0 ≤ tab.thr) &&
+  decide (tab.certs.length = env.cells.length) &&
+  ((List.range env.cells.length).all fun i =>
+    checkChernoff D H b k a var env (env.cells.getD i defUCell) tab.thr false
+      (tab.certs.getD i defChernoff))
+
+def checkProbCells (D H b k a var : ℕ) (env : PoisEnvCert) (tab : HingeTableCert) (lo n : ℕ) : Bool :=
+  (List.range' lo n).all fun i =>
+    checkChernoff D H b k a var env (env.cells.getD i defUCell) tab.thr false
+      (tab.certs.getD i defChernoff)
+
+theorem checkProbCells_append {D H b k a var : ℕ} {env : PoisEnvCert} {tab : HingeTableCert}
+    {lo m n : ℕ} (h₁ : checkProbCells D H b k a var env tab lo m = true)
+    (h₂ : checkProbCells D H b k a var env tab (lo + m) n = true) :
+    checkProbCells D H b k a var env tab lo (m + n) = true := by
+  unfold checkProbCells at *
+  rw [← List.range'_append_1, List.all_append, h₁, h₂, Bool.and_self]
+
+theorem probTables_one_of_cells {D H b k a var : ℕ} {env : PoisEnvCert} {l : List HingeTableCert}
+    (n : ℕ) (hl : l.length = 1) (hn : env.cells.length = n)
+    (h0 : (decide (0 ≤ (l.getD 0 ⟨0, []⟩).thr) &&
+      decide ((l.getD 0 ⟨0, []⟩).certs.length = n)) = true)
+    (h : checkProbCells D H b k a var env (l.getD 0 ⟨0, []⟩) 0 n = true) :
+    l.all (checkProbTable D H b k a var env) = true := by
+  match l, hl with
+  | [t], _ =>
+    subst hn
+    simp only [List.getD_cons_zero] at h0 h
+    simp only [List.all_cons, List.all_nil, Bool.and_true, checkProbTable, List.range_eq_range']
+    unfold checkProbCells at h
+    rw [h0, h, Bool.true_and]
+
+/-- Per-cell probability tail certificate for `covFnW`: threshold `thr ≥ 0` and Chernoff bound on `Pr[P > thr]`. -/
+structure CovCellCert where
+  thr : ℚ
+  cert : ChernoffCert
+
+def checkCovCerts (D H b k a : ℕ) (env : PoisEnvCert) (covCerts : List CovCellCert) : Bool :=
+  decide (covCerts.length = env.cells.length) &&
+  ((List.range env.cells.length).all fun i =>
+    let cc := covCerts.getD i ⟨0, defChernoff⟩
+    decide (0 ≤ cc.thr) &&
+    checkChernoff D H b k a 0 env (env.cells.getD i defUCell) cc.thr false cc.cert)
+
+def checkCovCells (D H b k a : ℕ) (env : PoisEnvCert) (covCerts : List CovCellCert) (lo n : ℕ) : Bool :=
+  (List.range' lo n).all fun i =>
+    let cc := covCerts.getD i ⟨0, defChernoff⟩
+    decide (0 ≤ cc.thr) &&
+    checkChernoff D H b k a 0 env (env.cells.getD i defUCell) cc.thr false cc.cert
+
+theorem checkCovCells_append {D H b k a : ℕ} {env : PoisEnvCert} {covCerts : List CovCellCert}
+    {lo m n : ℕ} (h₁ : checkCovCells D H b k a env covCerts lo m = true)
+    (h₂ : checkCovCells D H b k a env covCerts (lo + m) n = true) :
+    checkCovCells D H b k a env covCerts lo (m + n) = true := by
+  unfold checkCovCells at *
+  rw [← List.range'_append_1, List.all_append, h₁, h₂, Bool.and_self]
+
+theorem checkCovCerts_of_cells {D H b k a : ℕ} {env : PoisEnvCert} {covCerts : List CovCellCert}
+    (n : ℕ) (hn : env.cells.length = n) (hlen : covCerts.length = n)
+    (h : checkCovCells D H b k a env covCerts 0 n = true) :
+    checkCovCerts D H b k a env covCerts = true := by
+  subst hn
+  simp only [checkCovCerts, List.range_eq_range', hlen, decide_true, Bool.true_and]
+  exact h
+
 /-- Certificate for one `x`-interval `[xLo, xHi]`. -/
 structure IntervalCert where
   xLo : ℕ
@@ -402,18 +504,17 @@ structure IntervalCert where
   useBellman : Bool
   useMulDelta : Bool
   excIdx : ℕ          -- index into `excTabs` (threshold `bStarSc`)
-  nearIdx : ℕ         -- index into `nearTabs` (threshold `C_0`, only used when `useBellman`)
-  p1Idx : ℕ           -- index into `p1Tabs` (threshold `P_1`, only used when `useBellman`)
+  nearIdx : ℕ         -- index into `nearTabs` (hinge at `P_1`, only used when `useBellman`)
+  p1Idx : ℕ           -- index into `p1Tabs` (prob tail at `P_1`, only used when `useBellman`)
   bLo : ℚ             -- lower bound on `budget 0 xLo`
   bHi : ℚ             -- lower bound on `budget 0 xHi` (also used for `B_min ≤ (1-ν)*budget 0 xHi`)
   rCap : ℚ            -- `s_cap = rCap * bHi`
-  covCap : ℚ          -- `covCap ≤ 1`
   jDel : ℕ            -- series terms for `expLow` in `bellmanDelta`
-  candChoices : List (Option ℕ)  -- per cell in `envDelta.cells`, index into `deltaCands` (or `none` for 0)
+  candChoices : List (List ℕ)  -- per cell in `envDelta.cells`, staircase of indices into `deltaCands`
 
 def checkInterval (D v H b k a N : ℕ) (envE envD : PoisEnvCert)
-    (excTabs nearTabs p1Tabs : List HingeTableCert) (deltaCands : List DeltaCandCert)
-    (iv : IntervalCert) : Bool :=
+    (excTabs nearTabs p1Tabs : List HingeTableCert) (covCerts : List CovCellCert)
+    (deltaCands : List DeltaCandCert) (iv : IntervalCert) : Bool :=
   let S : ℚ := (2 : ℚ) ^ D
   let uLo : ℚ := (iv.xLo : ℚ) / S
   let uHi : ℚ := (iv.xHi : ℚ) / S
@@ -422,8 +523,8 @@ def checkInterval (D v H b k a N : ℕ) (envE envD : PoisEnvCert)
   let denHi : ℚ := S - ((iv.xHi + 2 ^ 32 + (Mscan - 1) * lmaxHi : ℕ) : ℚ)
   let lwHi : ℚ := (2 * (Mscan : ℚ) - 1) / ((Mscan : ℚ) * denHi)
   let xlw := (iv.xHi : ℚ) * lwHi
-  let binE := expUp xlw 4 64 / (2 : ℚ) ^ (envE.kMax + 1)
-  let binD := expUp xlw 4 64 / (2 : ℚ) ^ (envD.kMax + 1)
+  let binE := expUp (31 * xlw) 12 64 / (32 : ℚ) ^ (envE.kMax + 1)
+  let binD := expUp (31 * xlw) 12 64 / (32 : ℚ) ^ (envD.kMax + 1)
   let excTab := excTabs.getD iv.excIdx ⟨0, []⟩
   let bStar := excTab.thr
   let cStar := bStar / (1 - bStar / S) - 1
@@ -432,11 +533,11 @@ def checkInterval (D v H b k a N : ℕ) (envE envD : PoisEnvCert)
   -- Exc ratio
   let excCells := ((List.range envE.cells.length).map fun i =>
     let p := envE.cellP.getD i 0
-    let h := (excTab.certs.getD i ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩).val
+    let h := (excTab.certs.getD i defChernoff).val
     let a0 := h / (S - bStar)
     let lin := (iv.xLo : ℚ) * a0
     let expB := if (iv.xLo : ℚ) * a0 / (1 - a0) < 16 then
-        1 - 1 / expUp ((iv.xLo : ℚ) * a0 / (1 - a0)) 4 64 else 1
+        1 - 1 / expUp ((iv.xLo : ℚ) * a0 / (1 - a0)) 12 64 else 1
     p * (if lin ≤ expB then lin else expB)).sum
   let excRest := if bLoUb * envE.restProb ≤ uLo * envE.restP then bLoUb * envE.restProb else uLo * envE.restP
   let excRat := ((bLoUb * excCells + excRest) / (1 - envE.tail) + binE) / (2 * uLo)
@@ -444,14 +545,15 @@ def checkInterval (D v H b k a N : ℕ) (envE envD : PoisEnvCert)
   let lossRat := (1 - iv.bLo) / (2 * uLo)
   -- `gNew` and `x * ν * landing * wbar * price` terms (divided by `2 * x * ν`)
   let meanP_mul := envE.meanPTot / (1 - envE.tail) + S * binE
-  let meanC_mul := envE.meanCTot / (1 - envE.tail) + (k : ℚ) * S * binE
-  let gNewRat := (lwHi / 2) * (meanP_mul + meanC_mul * (if iv.useBellman then iv.bHi / 1561 else 0))
+  let gNewRat := (lwHi / 2) * (meanP_mul * (1 + (if iv.useBellman then ((k + 1 : ℕ) : ℚ) * (iv.bHi / 1561) else 0)))
   let price2Rat := (uHi * lwHi / 2) * meanP_mul
   -- Common `probeFactor` / `wMinOf` lower bounds on `[xLo, xHi]`
   let pfLo := 1 - 1 / (S - (iv.xHi : ℚ))
   let wMinArg := (2 * (iv.xHi : ℚ)) / (S - (iv.xHi : ℚ) - 1)
   let wMinLo := 1 / expUp wMinArg 4 64
-  let l0 := (N : ℚ) / (2 : ℚ) ^ b + ((2 * iv.xHi + (Mscan - 1) * lmaxHi : ℕ) : ℚ) / S + uHi
+  let covAQ : ℚ := (N : ℚ) / (2 : ℚ) ^ b + ((iv.xHi + (Mscan - 1) * lmaxHi : ℕ) : ℚ) / S
+  let c1Q : ℚ := (2 : ℚ) - (1 : ℚ) / (2 : ℚ) ^ (H - b)
+  let l1Q : ℚ := covAQ + uHi * c1Q
   -- Common sanity checks
   let okCommon :=
     decide (1 ≤ iv.xLo) &&
@@ -473,34 +575,40 @@ def checkInterval (D v H b k a N : ℕ) (envE envD : PoisEnvCert)
     (decide (iv.bHi ≤ (1 - 1 / S) * (1 - uHi) * (1 - uHi)) ||
       (decide ((iv.xHi : ℚ) / (S - 1) < 16) &&
        decide (iv.bHi * expUp ((iv.xHi : ℚ) / (S - 1)) 10 64 ≤ (1 - 1 / S) * (1 - uHi)))) &&
-    decide (0 ≤ iv.covCap) && decide (iv.covCap ≤ 1) &&
     -- All `a0 < 1` in `excCells`
     ((List.range envE.cells.length).all fun i =>
-      let h := (excTab.certs.getD i ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩).val
+      let h := (excTab.certs.getD i defChernoff).val
       decide (h < S - bStar))
   -- Target upper bound on total ratio:
   -- `cHit = 1 - 2^32 / 2^D`, target is `(2*x + 2)*ν`, so we require ratio `≤ (1 - 2^(-40)) * (1 + 1 / xHi)`!
   let targetRat : ℚ := (1 - 1 / (2 : ℚ) ^ 40) * (1 + 1 / (iv.xHi : ℚ))
-  -- `hExtraRate` bound via `nearTab` (`C_0`) and `p1Tab` (`P_1`) (or trivial `C_0 = 0, P_1 = 0` if `nearIdx ≥ nearTabs.length`)
-  let useTabs := decide (iv.nearIdx < nearTabs.length) && decide (iv.p1Idx < p1Tabs.length)
+  -- `hExtraRate` bound via `nearTab` (hinge at `P_1`) and `p1Tab` (prob tail at `P_1`)
   let nearTab := nearTabs.getD iv.nearIdx ⟨0, []⟩
   let p1Tab := p1Tabs.getD iv.p1Idx ⟨0, []⟩
-  let c0Thr := if useTabs then nearTab.thr else 0
+  let useTabs := decide (iv.nearIdx < nearTabs.length) && decide (iv.p1Idx < p1Tabs.length) &&
+    decide (nearTab.thr = p1Tab.thr)
   let p1Thr := if useTabs then p1Tab.thr else 0
-  let nearHinge :=
-    if useTabs then
-      let nearCells := ((List.range envE.cells.length).map fun i =>
-        envE.cellP.getD i 0 * (nearTab.certs.getD i ⟨0,0,0,0,0,0,0,0,0,0,0⟩).val).sum
-      (nearCells + envE.restC) / (1 - envE.tail) + (k : ℚ) * S * binE
-    else meanC_mul
   let p1Hinge :=
     if useTabs then
-      let p1Cells := ((List.range envE.cells.length).map fun i =>
-        envE.cellP.getD i 0 * (p1Tab.certs.getD i ⟨0,0,0,0,0,0,0,0,0,0,0⟩).val).sum
-      (p1Cells + envE.restP) / (1 - envE.tail) + S * binE
+      let nearCells := ((List.range envE.cells.length).map fun i =>
+        envE.cellP.getD i 0 * (nearTab.certs.getD i defChernoff).val).sum
+      (nearCells + envE.restP) / (1 - envE.tail) + S * binE
     else meanP_mul
-  let hRat := ((uHi / (2 ^ a : ℚ)) * nearHinge + uHi * p1Hinge) / 2
-  let covRat := (iv.covCap / 2) * (uHi * meanP_mul)
+  let p1Prob :=
+    if useTabs then
+      let p1Cells := ((List.range envE.cells.length).map fun i =>
+        envE.cellP.getD i 0 * (p1Tab.certs.getD i defChernoff).val).sum
+      (p1Cells + envE.restProb) / (1 - envE.tail) + binE
+    else 1
+  -- `covFnW` ratio via per-cell `covCerts`
+  let covCells := ((List.range envE.cells.length).map fun i =>
+    let p := envE.cellP.getD i 0
+    let c := envE.cells.getD i defUCell
+    let cc := covCerts.getD i ⟨0, defChernoff⟩
+    let m := cellMeanHi D H b k a 0 envE c
+    let lin := (covAQ / 2 + uHi * (c1Q + cc.thr) / 3) * (uHi * m) + cc.cert.val
+    p * (if lin ≤ 1 then lin else 1)).sum
+  let covRat := ((covCells + envE.restProb) / (1 - envE.tail) + binE) / 2
   if !iv.useBellman then
     -- Pure `RouteOnlyA` (`large_seedFree_boundOnlyA`): ZERO `covRat`, ZERO `hRat`, ZERO `nearDropRat`!
     okCommon &&
@@ -510,23 +618,18 @@ def checkInterval (D v H b k a N : ℕ) (envE envD : PoisEnvCert)
     let ccLo := 1 / expUp ccArg 4 64
     let dcap := iv.bHi / 1561
     let sCap := iv.rCap * iv.bHi
-    -- `bellmanDelta` lower bound on `envD.cells` using `dcap_x = min(deltaCap, x * sCap * ν)`!
+    let hRat := (uHi * p1Hinge + (l1Q + uHi * p1Thr) * p1Prob) / 2
+    -- `bellmanDelta` staircase lower bound on `envD.cells`!
     let okCands :=
       decide (iv.candChoices.length = envD.cells.length) &&
       ((List.range envD.cells.length).all fun i =>
-        match iv.candChoices.getD i none with
-        | none => true
-        | some j =>
-            let dc := deltaCands.getD j ⟨0, 0, 0, 0, 0, 0, ⟨0,0,0,0,0,0,0,0,0,0,0⟩, ⟨0,0,0,0,0,0,0,0,0,0,0⟩, ⟨0,0,0,0,0,0,0,0,0,0,0⟩⟩
-            decide (j < deltaCands.length) && decide (dc.cellIdx = i) && decide (dc.rEff ≤ iv.rCap))
+        (iv.candChoices.getD i []).all fun j =>
+          let dc := deltaCands.getD j ⟨0, 0, defChernoff⟩
+          decide (j < deltaCands.length) && decide (dc.cellIdx = i) && decide (dc.rEff ≤ iv.rCap))
+    let uHi1 : ℚ := ((iv.xHi - 1 : ℕ) : ℚ) / S
     let dlbPois := ((List.range envD.cells.length).map fun i =>
-      match iv.candChoices.getD i none with
-      | none => 0
-      | some j =>
-          let dc := deltaCands.getD j ⟨0, 0, 0, 0, 0, 0, ⟨0,0,0,0,0,0,0,0,0,0,0⟩, ⟨0,0,0,0,0,0,0,0,0,0,0⟩, ⟨0,0,0,0,0,0,0,0,0,0,0⟩⟩
-          let arg := ((iv.xHi - 1 : ℕ) : ℚ) / S * (dc.rEff / dc.m0)
-          let expF := 1 - 1 / expLow arg iv.jDel 64
-          envD.cellPLo.getD i 0 * iv.bHi * dc.mNet * expF).sum
+      envD.cellPLo.getD i 0 * (iv.bHi / 1561) *
+        staircaseVal uHi1 iv.jDel deltaCands 0 (iv.candChoices.getD i [])).sum
     let dcapRatHi : ℚ := if dcap / (2 * uLo) ≤ sCap / 2 then dcap / (2 * uLo) else sCap / 2
     let dlbPosRat : ℚ := (((iv.xLo - 1 : ℕ) : ℚ) / (iv.xLo : ℚ)) * (dlbPois / (2 * (((iv.xHi - 1 : ℕ) : ℚ) / S)))
     let dlbRat : ℚ :=
@@ -544,10 +647,11 @@ def checkInterval (D v H b k a N : ℕ) (envE envD : PoisEnvCert)
     -- `BellmanParams`: `sCap + 3 * dcap ≤ (1/2) * (1 - ν) * pfLo * bHi` and `≤ pfLo * ccLo * bHi`
     decide (sCap + 3 * dcap ≤ (1 / 2 : ℚ) * (1 - 1 / S) * pfLo * iv.bHi) &&
     decide (sCap + 3 * dcap ≤ pfLo * ccLo * iv.bHi) &&
-    -- `hExtraRate_le` hypotheses
-    decide (l0 + (uHi / (2 ^ a : ℚ)) * c0Thr ≤ iv.covCap) &&
-    decide (iv.covCap + sCap + 2 * dcap ≤ wMinLo * pfLo * iv.bHi) &&
-    decide (iv.covCap + sCap + 2 * dcap + wMinLo * pfLo * (uHi * p1Thr) ≤ wMinLo * pfLo) &&
+    -- `hExtraRate_le_capped` hypotheses (branch 1: `price < 3ν`; branch 2: `price ≤ P_1`)
+    decide (covAQ + uHi * (c1Q + 3) + sCap + 2 * dcap ≤ wMinLo * pfLo * iv.bHi) &&
+    decide (covAQ + uHi * (c1Q + 3) + sCap + 2 * dcap + wMinLo * pfLo * (3 * uHi) ≤ wMinLo * pfLo) &&
+    decide (l1Q + uHi * p1Thr ≤ wMinLo * pfLo * iv.bHi) &&
+    decide (l1Q + uHi * p1Thr + wMinLo * pfLo * (uHi * p1Thr) ≤ wMinLo * pfLo) &&
     okCands &&
     decide (0 ≤ dlbRat) &&
     decide (lossRat - dlbRat + excRat + covRat + hRat + gNewRat + price2Rat + nearDropRat ≤ targetRat)
@@ -567,6 +671,7 @@ structure UnifiedCert where
   excTabs : List HingeTableCert
   nearTabs : List HingeTableCert
   p1Tabs : List HingeTableCert
+  covCerts : List CovCellCert
   deltaCands : List DeltaCandCert
   intervals : List IntervalCert
 
@@ -577,12 +682,13 @@ def checkUnifiedCert (D v H b k a N : ℕ) (cert : UnifiedCert) : Bool :=
   checkPoisEnv D H b k a N cert.envExc &&
   checkPoisEnv D H b k a N cert.envDelta &&
   cert.excTabs.all (checkHingeTable D H b k a 0 cert.envExc) &&
-  cert.nearTabs.all (checkHingeTable D H b k a 1 cert.envExc) &&
-  cert.p1Tabs.all (checkHingeTable D H b k a 0 cert.envExc) &&
+  cert.nearTabs.all (checkHingeTable D H b k a 0 cert.envExc) &&
+  cert.p1Tabs.all (checkProbTable D H b k a 0 cert.envExc) &&
+  checkCovCerts D H b k a cert.envExc cert.covCerts &&
   cert.deltaCands.all (checkDeltaCand D H b k a cert.envDelta) &&
   checkIntervalsCover cert.qCut 1 cert.intervals &&
   cert.intervals.all (checkInterval D v H b k a N cert.envExc cert.envDelta
-    cert.excTabs cert.nearTabs cert.p1Tabs cert.deltaCands)
+    cert.excTabs cert.nearTabs cert.p1Tabs cert.covCerts cert.deltaCands)
 
 theorem list_all_append {α : Type*} {p : α → Bool} {l₁ l₂ : List α}
     (h₁ : l₁.all p = true) (h₂ : l₂.all p = true) : (l₁ ++ l₂).all p = true := by
@@ -593,13 +699,14 @@ theorem checkUnifiedCert_of_parts {D v H b k a N : ℕ} {cert : UnifiedCert}
     (hEnvE : checkPoisEnv D H b k a N cert.envExc = true)
     (hEnvD : checkPoisEnv D H b k a N cert.envDelta = true)
     (hExc : cert.excTabs.all (checkHingeTable D H b k a 0 cert.envExc) = true)
-    (hNear : cert.nearTabs.all (checkHingeTable D H b k a 1 cert.envExc) = true)
-    (hP1 : cert.p1Tabs.all (checkHingeTable D H b k a 0 cert.envExc) = true)
+    (hNear : cert.nearTabs.all (checkHingeTable D H b k a 0 cert.envExc) = true)
+    (hP1 : cert.p1Tabs.all (checkProbTable D H b k a 0 cert.envExc) = true)
+    (hCovCerts : checkCovCerts D H b k a cert.envExc cert.covCerts = true)
     (hDC : cert.deltaCands.all (checkDeltaCand D H b k a cert.envDelta) = true)
     (hCov : checkIntervalsCover cert.qCut 1 cert.intervals = true)
     (hIvs : cert.intervals.all (checkInterval D v H b k a N cert.envExc cert.envDelta
-      cert.excTabs cert.nearTabs cert.p1Tabs cert.deltaCands) = true) :
+      cert.excTabs cert.nearTabs cert.p1Tabs cert.covCerts cert.deltaCands) = true) :
     checkUnifiedCert D v H b k a N cert = true := by
-  simp [checkUnifiedCert, hH, hk, hq, hEnvE, hEnvD, hExc, hNear, hP1, hDC, hCov, hIvs]
+  simp [checkUnifiedCert, hH, hk, hq, hEnvE, hEnvD, hExc, hNear, hP1, hCovCerts, hDC, hCov, hIvs]
 
 end leanSphincs.Security.Unified
