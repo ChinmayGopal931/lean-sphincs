@@ -272,7 +272,9 @@ repeats some queries (fixed; design note §7, item 8).
    the two coverage certificates (with new rates `ρ` for the new signing limits) have to be redone,
    and the design note's numbers with them.
 5. **The branch is behind `main`** (by 35 commits as of the date above), and `λ = 160` lives on
-   `sphincs-160`, not yet on `main`. Merging is separate work.
+   `sphincs-160`, not yet on `main`. Merging is separate work. `main`'s statements changed in the
+   meantime (several users, budgets inside the event, seed recovery); `MAIN-COMPARISON.md`
+   compares them with the quantum statement and lists options for unifying the two.
 
 ## 6. Map: proof steps to Lean modules
 
