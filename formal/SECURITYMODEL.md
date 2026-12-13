@@ -1,7 +1,9 @@
 # Security model
 
 How the security theorems of `Statements/Security.lean` are stated: the game of `Model/SufCma.lean`, what counts
-as the adversary's work, and the theorems for one and for many users.
+as the adversary's work, and the theorems for one and for many users. The theorems for a quantum adversary
+(`Statements/QuantumSecurity.lean`, one user) are stated in their own game, described under
+[Quantum adversaries](#quantum-adversaries).
 
 ## The game
 
@@ -30,8 +32,9 @@ either. The one-user theorems `unforgeabilityStandardUsers` and `unforgeabilityA
 
 `signTarget` counts every signing request for the user of the forgery, including repeated requests and requests
 that return no signature. It does not count distinct messages or returned signatures. The reference signer and
-verifier do not enforce the signing limits. The theorems are for a classical adversary in the random permutation
-model: they give no bound for a quantum adversary or for Keccak-f[1600] itself.
+verifier do not enforce the signing limits. The theorems of `Statements/Security.lean` are for a classical
+adversary in the random permutation model: they give no bound for a quantum adversary, which is covered only by the
+one-user theorems of `Statements/QuantumSecurity.lean`. Neither file gives a bound for Keccak-f[1600] itself.
 
 ## Defining bits of security
 
@@ -104,3 +107,105 @@ requests for the users of the other profile at no cost, and each of them costs t
 
 So it suffices to prove multi-user security for each profile separately, and a generic composition lemma, without
 complicating the underlying security proofs. This is a sketch: the composition lemma is not formalized yet.
+
+## Quantum adversaries
+
+`Statements/QuantumSecurity.lean` states strong unforgeability for one user and a quantum adversary in three
+models of the primitive: the quantum random oracle model (QROM), the quantum random permutation model (QRPM) and
+the random permutation model with measured queries (RPM). Each has a theorem for `standard` and for `automated`.
+
+### The game
+
+`Model/Quantum/Game.lean` defines the game. A world is sampled once, uniformly (`uniform`, `sampledWin`): the
+primitive and the 32-byte seed of the key. Key generation, the signer, the verifier of the forgery and the
+adversary all use this one primitive. The adversary (`Adversary`) gets the public key and runs a quantum program
+with arbitrary finite workspace, local unitaries and measurements, and two kinds of calls (`Port`):
+
+* `direct i`: a quantum call of port `i` of the primitive on the register `R i` of query input and response. The
+  call is not logged and, except in the measured RPM, not measured; the rest of the adversary's state may be
+  entangled with the register.
+* `sign m`: a classical signing request for a message `m` of 36 bytes, answered with `some` signature bytes or
+  with `none` if the signer gives up. The reference signer is deterministic, so a repeated request gets the same
+  answer.
+
+The adversary outputs a message and arbitrary signature bytes. It wins (`wins`) if the reference verifier accepts
+them and the forgery is fresh (`fresh`): the log of signing requests and answers has no entry of this message
+answered with `some` of exactly these bytes. So a different signature of a signed message wins, and a request
+answered with `none` blocks no forgery. The winning probability is the mass of the winning outputs in the
+distribution of the run (`winOf`).
+
+`Bounded a q s` says that for every public key, every path of the program makes at most `q` direct calls, on all
+ports together, and at most `s` signing requests, repeated requests and those answered with `none` included. The
+calls of key generation, the signer and the verifier are not charged. `Secure μ O h limit bound` says: every
+adversary with `Bounded a q limit` wins with probability at most `bound q`. Unlike the classical definition, the
+budgets bound every path, not only the winning runs, and `q` does not include the 829 calls of verification. All
+theorems use the signing limit of the profile (`Profile.limit`): 340,000 for `standard`, 32,610,000 for
+`automated`.
+
+### The three models
+
+The worlds and oracles are in `Proof/Quantum/Games/Instances.lean`; all oracle calls add the answer into the
+response register, `|x, y⟩ ↦ |x, y + f x⟩`, with XOR on bits.
+
+* **QROM** (`quantumHashes`, theorems `qromUnforgeabilityStandard` and `qromUnforgeabilityAutomated`). The world
+  is two independent uniform functions `H : D → 256 bits` and `X : D → 147,456 bits`, and the seed. Port `false`
+  is `H`, port `true` is `X`. The honest algorithms (`hashHonest enc`, `romHashes`) compute Keccak-256 of `m` as
+  the bytes of `H (enc m)` and SHAKE256 of `m` with `l` output bytes as the first `l` of the 18,432 bytes of
+  `X (enc m)`; the adversary gets the full answer of `X`. The theorems hold for every finite input type `D` and
+  every encoding `enc : Bytes → D` that is injective on strings of at most 688 bytes, the longest input of the
+  signer and of the verifier; longer strings may share points with others. `Model/Quantum/Encoding.lean` gives one
+  such encoding, `address` (the length and the bytes padded with zeros to 688), used by `romWin`.
+* **QRPM** (`quantumPermutation`, theorems `qrpmUnforgeabilityStandard` and `qrpmUnforgeabilityAutomated`). The
+  world is a uniform permutation `π` of the Keccak state and the seed. The register is the state as 1,088 rate and
+  512 capacity bits (`X × Z`, `keccakStateEquiv`); port `false` adds `π x`, port `true` adds `π⁻¹ x`. The honest
+  algorithms (`permHonest`) run the scheme with the same `π` as Keccak-f.
+* **Measured RPM** (`classicalPermutation`, theorems `rpmMeasuredUnforgeabilityStandard` and
+  `rpmMeasuredUnforgeabilityAutomated`). The world, registers and honest algorithms are those of the QRPM, but each
+  direct call first measures its query input and then adds the answer. The outcome is not given to the
+  adversary, whose other quantum state is unchanged. Such an adversary is no better than a deterministic classical
+  query strategy within the same budgets (`Reverse.derandomize`), so the classical one-user theorems in the mode
+  `{direct, verifier}` bound its winning probability by `(q + 829) / 2^143`.
+
+### Coherent choice of port
+
+The ports of `Port` are classical labels. An adversary that chooses the QROM port or the QRPM direction in
+superposition calls a single port on a register with the choice: `Bool × (X × Z)` for the QRPM (`Choice.rpmChoiceReg`,
+`false` is `π`), the typed sum of the digest and expansion registers for the QROM (`Choice.romChoiceReg`). A
+compiler routes the register by controlled swaps to the chosen port and a dummy `|x₀⟩ ⊗ |+⟩`, which every oracle
+fixes, to the other, calls both ports once and undoes the routing. It does not measure the choice and makes no
+setup call. The game is the same (`Choice.rpmChoiceWin_eq`, `Choice.romChoiceAt_eq`) at `2q` direct calls, so
+`leanSphincs.romChoiceWin_le` (with `address`) and `leanSphincs.rpmChoiceWin_le` bound it by the curve at `2q`;
+`QuantumGame.Qrom.romChoiceAt_le` holds for every encoding `enc` as above.
+
+### The bounds
+
+The QROM and QRPM bounds are the curves `Curves.Qrom.curve p q` and `Curves.Qrpm.curve p q`
+(`Proof/Quantum/Curves/Budget.lean`): `(√total + loss)²`, where `total` sums the costs of the proof at `q` direct
+calls and `loss` is the decoupling of SHAKE256 and the randomizer PRF, capped at 1 above `q = 2^65`.
+`curve_le_half` proves `curve p q ≤ 1/2` for `q ≤ 2^65`, so through `2^64` coherent-choice calls. The curves are
+not linear in `q`, and they do not vanish at `q = 0`: the constant terms (static bad keys, the scan of the
+signer, verification) give the floor.
+
+The kernel checks the following upper bounds (`Proof/Quantum/Curves/TablesQrom.lean`, `TablesQrpm.lean`, for
+example `Qrom.standard_direct_30 : curve .standard (2 ^ 30) ≤ 870 / 2 ^ 52` and
+`Qrom.standard_coherent_30 : curve .standard (2 * 2 ^ 30) ≤ 870 / 2 ^ 52`). Direct is the curve at `q` direct
+calls, coherent the curve at `2q` for `q` coherent-choice calls; at `q = 0` both are the same value. Decimals are
+rounded up.
+
+| Model, profile, calls | `q = 0` | `2^30` | `2^40` | `2^50` | `2^60` | `2^64` |
+|---|---|---|---|---|---|---|
+| QROM standard, direct | 869/2^52 ≈ 1.93e-13 | 870/2^52 ≈ 1.94e-13 | 890/2^52 ≈ 1.98e-13 | 850/2^46 ≈ 1.21e-11 | 837/2^28 ≈ 3.12e-6 | 797/2^20 ≈ 7.61e-4 |
+| QROM standard, coherent | 869/2^52 ≈ 1.93e-13 | 870/2^52 ≈ 1.94e-13 | 910/2^52 ≈ 2.03e-13 | 603/2^44 ≈ 3.43e-11 | 821/2^26 ≈ 1.23e-5 | 794/2^18 ≈ 3.03e-3 |
+| QROM automated, direct | 1001/2^56 ≈ 1.39e-14 | 1001/2^56 ≈ 1.39e-14 | 522/2^55 ≈ 1.45e-14 | 650/2^47 ≈ 4.62e-12 | 798/2^28 ≈ 2.98e-6 | 788/2^20 ≈ 7.52e-4 |
+| QROM automated, coherent | 1001/2^56 ≈ 1.39e-14 | 1001/2^56 ≈ 1.39e-14 | 544/2^55 ≈ 1.51e-14 | 565/2^45 ≈ 1.61e-11 | 794/2^26 ≈ 1.19e-5 | 787/2^18 ≈ 3.01e-3 |
+| QRPM standard, direct | 988/2^48 ≈ 3.52e-12 | 988/2^48 ≈ 3.52e-12 | 524/2^47 ≈ 3.73e-12 | 840/2^40 ≈ 7.64e-10 | 538/2^21 ≈ 2.57e-4 | 519/2^13 ≈ 6.34e-2 |
+| QRPM standard, coherent | 988/2^48 ≈ 3.52e-12 | 988/2^48 ≈ 3.52e-12 | 554/2^47 ≈ 3.94e-12 | 630/2^38 ≈ 2.30e-9 | 531/2^19 ≈ 1.02e-3 | 517/2^11 ≈ 0.253 |
+| QRPM automated, direct | 778/2^51 ≈ 3.46e-13 | 778/2^51 ≈ 3.46e-13 | 850/2^51 ≈ 3.78e-13 | 864/2^41 ≈ 3.93e-10 | 603/2^21 ≈ 2.88e-4 | 597/2^13 ≈ 7.29e-2 |
+| QRPM automated, coherent | 778/2^51 ≈ 3.46e-13 | 778/2^51 ≈ 3.46e-13 | 925/2^51 ≈ 4.11e-13 | 777/2^39 ≈ 1.42e-9 | 601/2^19 ≈ 1.15e-3 | 597/2^11 ≈ 0.292 |
+
+The measured RPM bound is `(q + 829) / 2^143` for both profiles: `829/2^143 ≈ 2^-133.3` at `q = 0`, about `2^-113`,
+`2^-103`, `2^-93`, `2^-83` and `2^-79` at `q = 2^30`, `2^40`, `2^50`, `2^60` and `2^64`. It covers only adversaries
+whose direct calls are measured; for queries in superposition the QRPM curve applies.
+
+The quantum theorems are for one user and one profile; they give no multi-user bound and no bits of security in
+the sense of the classical theorems.
