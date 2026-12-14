@@ -104,3 +104,26 @@ requests for the users of the other profile at no cost, and each of them costs t
 
 So it suffices to prove multi-user security for each profile separately, and a generic composition lemma, without
 complicating the underlying security proofs. This is a sketch: the composition lemma is not formalized yet.
+
+## Beyond unforgeability
+
+The theorems are about honestly generated keys. Cremers, Düzlü, Fiedler, Fischlin and Janson,
+[*BUFFing signature schemes beyond unforgeability and the case of post-quantum signatures*](https://eprint.iacr.org/2020/1525),
+define properties that also hold against keys the adversary chooses: exclusive ownership (M-S-UEO, with its
+weaker forms S-CEO and S-DEO: a signature verifies under no other public key, for its message or another),
+message-bound signatures (MBS: a signature verifies for at most one message under one key) and
+non-resignability (NR: from a signature of an unknown message, nobody can make a signature of that message
+under another key). None of them is formalized here.
+
+leanSPHINCS hashes the whole public key into the message digest, `Keccak-256(R ‖ P ‖ root ‖ FRAME ‖ m)`, and
+`P` into every tree, chain and digit hash, as SPHINCS+ hashes `PK.seed ‖ PK.root` into `H_msg` and `PK.seed`
+into every tree hash. The paper's analysis of SPHINCS+ (Section 5.4.3 and Appendix 11.3) carries over:
+
+- MBS is proven for SPHINCS+ if its hashes are collision resistant and `H_msg` is interleaved target subset
+  resilient (Proposition 5.12): a signature that verifies for two messages gives a collision, or two digests
+  that select the same FORS leaves. Here the hashes are 144 bits, so collisions cost about 2^72 and this proof
+  gives about 72 bits, far below the 143 bits of the SUF-CMA theorems.
+- S-CEO, S-DEO, and so M-S-UEO, and NR are not proven for SPHINCS+, only expected: another public key changes
+  the digest and every hash on the way to the root. The same argument applies to leanSPHINCS. Later work
+  revisits the definition of non-resignability ([ePrint 2023/1634](https://eprint.iacr.org/2023/1634),
+  [ePrint 2024/793](https://eprint.iacr.org/2024/793)).
