@@ -26,6 +26,7 @@ verifier do not enforce the limits.
 
 | Task                       | Read                                                           |
 | -------------------------- | -------------------------------------------------------------- |
+| Read the scheme in prose   | [SPEC.md](SPEC.md)                                             |
 | Implement the scheme       | [formal/Scheme/Spec.lean](formal/Scheme/Spec.lean) (normative) |
 | Check the security claims  | [formal/README.md](formal/README.md)                           |
 | Verify signatures on chain | [evm/README.md](evm/README.md) (reference verifier)            |
